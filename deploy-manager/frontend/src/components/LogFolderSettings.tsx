@@ -77,7 +77,7 @@ function LogFolderSettings() {
   }
 
   return (
-    <div style={{ maxWidth: 900, margin: '32px auto', padding: '0 16px' }}>
+    <div className="card dm-view">
       <h2>Log Folders (admin)</h2>
 
       <div style={{ display: 'flex', gap: 12, marginBottom: 20, alignItems: 'center' }}>
@@ -93,11 +93,11 @@ function LogFolderSettings() {
         </button>
       </div>
 
-      {error && <div style={{ color: 'crimson', marginBottom: 12 }}>{error}</div>}
+      {error && <div style={{ color: '#e5484d', marginBottom: 12 }}>{error}</div>}
 
       <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 16 }}>
         <thead>
-          <tr style={{ textAlign: 'left', borderBottom: '1px solid #ddd' }}>
+          <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
             <th style={{ padding: 6 }}>Label</th>
             <th style={{ padding: 6 }}>Folder path</th>
             <th style={{ padding: 6 }}>Filename pattern</th>
@@ -106,11 +106,11 @@ function LogFolderSettings() {
         </thead>
         <tbody>
           {folders.map((f) => (
-            <tr key={f.id} style={{ borderBottom: '1px solid #f0f0f0' }}>
+            <tr key={f.id} style={{ borderBottom: '1px solid var(--line)' }}>
               <td style={{ padding: 6 }}>{f.label}</td>
               <td style={{ padding: 6, fontFamily: 'monospace', fontSize: 13 }}>{f.folderPath}</td>
               <td style={{ padding: 6, fontFamily: 'monospace', fontSize: 13 }}>
-                {f.filenamePattern || <span style={{ color: '#999' }}>(ทุกไฟล์)</span>}
+                {f.filenamePattern || <span style={{ color: 'var(--mut)' }}>(ทุกไฟล์)</span>}
               </td>
               <td style={{ padding: 6 }}>
                 <button onClick={() => handleRemove(f.label)}>ลบ</button>
@@ -119,7 +119,7 @@ function LogFolderSettings() {
           ))}
           {folders.length === 0 && (
             <tr>
-              <td colSpan={4} style={{ padding: 6, color: '#666' }}>
+              <td colSpan={4} style={{ padding: 6, color: 'var(--mut)' }}>
                 ยังไม่มี log folder
               </td>
             </tr>
@@ -127,7 +127,7 @@ function LogFolderSettings() {
         </tbody>
       </table>
 
-      <div style={{ border: '1px dashed #bbb', borderRadius: 6, padding: 16 }}>
+      <div style={{ border: '1px dashed var(--soft)', borderRadius: 6, padding: 16 }}>
         <strong>เพิ่ม Log Folder</strong>
         <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
           <input placeholder="Label เช่น Backend Logs" value={label} onChange={(e) => setLabel(e.target.value)} />

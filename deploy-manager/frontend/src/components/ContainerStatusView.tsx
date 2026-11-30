@@ -81,7 +81,7 @@ function ContainerStatusView() {
   const filteredRows = rows.filter((r) => r.service.toLowerCase().includes(search.toLowerCase()));
   const currentTarget = targets.find((t) => t.id === targetId) ?? null;
   return (
-    <div style={{ maxWidth: 960, margin: '32px auto', padding: '0 16px' }}>
+    <div className="card dm-view">
       <h2>Container Status</h2>
       <div style={{ display: 'flex', gap: 12, marginBottom: 16, alignItems: 'center', flexWrap: 'wrap' }}>
         <select
@@ -106,10 +106,10 @@ function ContainerStatusView() {
           Edit docker-compose.yml
         </button>
       </div>
-      {error && <div style={{ color: 'crimson', marginBottom: 12 }}>{error}</div>}
+      {error && <div style={{ color: '#e5484d', marginBottom: 12 }}>{error}</div>}
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead>
-          <tr style={{ borderBottom: '1px solid #ddd', textAlign: 'left' }}>
+          <tr style={{ borderBottom: '1px solid var(--line)', textAlign: 'left' }}>
             <th style={{ padding: 8 }}>Service</th>
             <th style={{ padding: 8 }}>State</th>
             <th style={{ padding: 8 }}>Status</th>
@@ -120,7 +120,7 @@ function ContainerStatusView() {
         </thead>
         <tbody>
           {filteredRows.map((row) => (
-            <tr key={row.service} style={{ borderBottom: '1px solid #eee' }}>
+            <tr key={row.service} style={{ borderBottom: '1px solid var(--line)' }}>
               <td style={{ padding: 8 }}>{row.service}</td>
               <td style={{ padding: 8 }}>{row.state}</td>
               <td style={{ padding: 8 }}>{row.status}</td>
@@ -140,7 +140,7 @@ function ContainerStatusView() {
           ))}
           {filteredRows.length === 0 && !loading && (
             <tr>
-              <td colSpan={6} style={{ padding: 16, color: '#666' }}>
+              <td colSpan={6} style={{ padding: 16, color: 'var(--mut)' }}>
                 ไม่มี service ตรงกับที่ค้นหา
               </td>
             </tr>

@@ -74,7 +74,7 @@ function ConfigFileSettings() {
   }
 
   return (
-    <div style={{ maxWidth: 900, margin: '32px auto', padding: '0 16px' }}>
+    <div className="card dm-view">
       <h2>Config Files (admin)</h2>
 
       <div style={{ display: 'flex', gap: 12, marginBottom: 20, alignItems: 'center' }}>
@@ -90,14 +90,14 @@ function ConfigFileSettings() {
         </button>
       </div>
 
-      {error && <div style={{ color: 'crimson', marginBottom: 12 }}>{error}</div>}
+      {error && <div style={{ color: '#e5484d', marginBottom: 12 }}>{error}</div>}
 
       {configs.map((config) => (
-        <div key={config.id} style={{ border: '1px solid #ddd', borderRadius: 6, padding: 16, marginBottom: 16 }}>
+        <div key={config.id} style={{ border: '1px solid var(--line)', borderRadius: 6, padding: 16, marginBottom: 16 }}>
           <strong>{config.serviceName}</strong>
           <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 8 }}>
             <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid #eee' }}>
+              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
                 <th style={{ padding: 6 }}>Label (tab)</th>
                 <th style={{ padding: 6 }}>File path</th>
                 <th style={{ padding: 6 }}></th>
@@ -105,7 +105,7 @@ function ConfigFileSettings() {
             </thead>
             <tbody>
               {config.files.map((f) => (
-                <tr key={f.label} style={{ borderBottom: '1px solid #f5f5f5' }}>
+                <tr key={f.label} style={{ borderBottom: '1px solid var(--line)' }}>
                   <td style={{ padding: 6 }}>{f.label}</td>
                   <td style={{ padding: 6, fontFamily: 'monospace', fontSize: 13 }}>{f.filePath}</td>
                   <td style={{ padding: 6 }}>
@@ -115,7 +115,7 @@ function ConfigFileSettings() {
               ))}
               {config.files.length === 0 && (
                 <tr>
-                  <td colSpan={3} style={{ padding: 6, color: '#666' }}>
+                  <td colSpan={3} style={{ padding: 6, color: 'var(--mut)' }}>
                     ยังไม่มีไฟล์
                   </td>
                 </tr>
@@ -126,7 +126,7 @@ function ConfigFileSettings() {
         </div>
       ))}
 
-      <div style={{ border: '1px dashed #bbb', borderRadius: 6, padding: 16 }}>
+      <div style={{ border: '1px dashed var(--soft)', borderRadius: 6, padding: 16 }}>
         <strong>เพิ่ม service ใหม่</strong>
         <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
           <input

@@ -51,44 +51,57 @@ function App() {
     return <LoginPage onLoginSuccess={handleLoginSuccess} />;
   }
   const isAdmin = auth.user.role === 'ADMIN';
+  // เมนู: [หน้า, ชื่อปุ่ม, คำอธิบายบนการ์ดหน้าแรก, เฉพาะ admin]
+  const menu: [View, string, string, boolean][] = [
+    ['build', 'Build Image', 'สร้าง Docker image จาก build profile', false],
+    ['terminal', 'Terminal View', 'ดูสถานะเครื่องปลายทางแบบอ่านอย่างเดียว', false],
+    ['containers', 'Container Status', 'สถานะ container · up / down / restart · log', false],
+    ['images', 'Docker Images', 'image บนเครื่องปลายทาง', false],
+    ['error-logs', 'Error Logs', 'log ที่มี error จากโฟลเดอร์ที่ตั้งไว้', false],
+    ['hosts', 'Hosts', 'เครื่องปลายทางที่จัดการผ่าน SSH', false],
+    ['ssh-key', 'My SSH Key', 'SSH key ของฉันแยกตามเครื่อง', false],
+    ['config-files', 'Config Files', 'compose / config ของแต่ละ service', true],
+    ['log-folders', 'Log Folders', 'โฟลเดอร์ log ที่ให้ดูได้', true],
+    ['audit-log', 'Audit Log', 'ใครทำอะไร เมื่อไร', true],
+    ['users', 'User Management', 'ผู้ใช้และสิทธิ์', true],
+    ['ms365-settings', 'MS365 Settings', 'login ด้วย Microsoft 365 / Entra ID', true],
+    ['system-backup', 'System Backup', 'สำรอง / กู้คืนข้อมูลระบบ', true],
+  ];
+  const items = menu.filter((m) => !m[3] || isAdmin);
   return (
-    <div style={{ fontFamily: 'sans-serif' }}>
-      <nav
-        style={{
-          display: 'flex',
-          gap: 16,
-          padding: 16,
-          borderBottom: '1px solid #ddd',
-          alignItems: 'center',
-          flexWrap: 'wrap',
-        }}
-      >
-        <strong>Intellex Deploy Manager</strong>
-        <button onClick={() => setView('dashboard')}>Dashboard</button>
-        <button onClick={() => setView('build')}>Build Image</button>
-        <button onClick={() => setView('terminal')}>Terminal View</button>
-        <button onClick={() => setView('containers')}>Container Status</button>
-        <button onClick={() => setView('images')}>Docker Images</button>
-        <button onClick={() => setView('error-logs')}>Error Logs</button>
-        {isAdmin && <button onClick={() => setView('config-files')}>Config Files</button>}
-        {isAdmin && <button onClick={() => setView('log-folders')}>Log Folders</button>}
-        {isAdmin && <button onClick={() => setView('audit-log')}>Audit Log</button>}
-        {isAdmin && <button onClick={() => setView('users')}>User Management</button>}
-        {isAdmin && <button onClick={() => setView('ms365-settings')}>MS365 Settings</button>}
-        {isAdmin && <button onClick={() => setView('system-backup')}>System Backup</button>}
-        <button onClick={() => setView('hosts')}>Hosts</button>
-        <button onClick={() => setView('ssh-key')}>My SSH Key</button>
-        <span style={{ marginLeft: 'auto' }}>
-          {auth.user.email} ({auth.user.role})
-        </span>
-        <button onClick={handleLogout}>Logout</button>
+    <div className="wrap">
+      <header>
+        <div className="brand">
+          <b>Deploy Manager</b>
+          <span>Build · Compose · Config · Log ของเครื่องปลายทาง</span>
+        </div>
+        <div className="user">
+          <span>
+            Logged in as <b>{auth.user.email}</b>
+            <span className="role">{auth.user.role}</span>
+          </span>
+          <button onClick={handleLogout}>Logout</button>
+        </div>
+      </header>
+      <nav className="card dm-nav" aria-label="เมนู">
+        <button aria-pressed={view === 'dashboard'} onClick={() => setView('dashboard')}>
+          Dashboard
+        </button>
+        {items.map(([v, label]) => (
+          <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>
+            {label}
+          </button>
+        ))}
       </nav>
       {view === 'dashboard' && (
-        <div style={{ maxWidth: 600, margin: '80px auto' }}>
-          <p>
-            Logged in as <strong>{auth.user.email}</strong> ({auth.user.role})
-          </p>
-        </div>
+        <nav className="card sttools" aria-label="หน้าอื่น">
+          {items.map(([v, label, desc]) => (
+            <button key={v} onClick={() => setView(v)}>
+              <b>{label}</b>
+              <small>{desc}</small>
+            </button>
+          ))}
+        </nav>
       )}
       {view === 'build' && <BuildView isAdmin={isAdmin} />}
       {view === 'terminal' && <TerminalView />}

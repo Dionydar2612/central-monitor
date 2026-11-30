@@ -135,7 +135,7 @@ function BuildView({ isAdmin }: Props) {
     }
   }
   return (
-    <div style={{ maxWidth: 900, margin: '32px auto', padding: '0 16px' }}>
+    <div className="card dm-view">
       <h2>Build Docker Image</h2>
       <div style={{ marginBottom: 16 }}>
         <select value={targetId ?? ''} onChange={(e) => setTargetId(Number(e.target.value))}>
@@ -147,7 +147,7 @@ function BuildView({ isAdmin }: Props) {
         </select>
       </div>
       {isAdmin && (
-        <div style={{ border: '1px dashed #bbb', borderRadius: 6, padding: 12, marginBottom: 16 }}>
+        <div style={{ border: '1px dashed var(--soft)', borderRadius: 6, padding: 12, marginBottom: 16 }}>
           <strong style={{ fontSize: 13 }}>Build Profiles (admin)</strong>
           <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 8 }}>
             <tbody>
@@ -205,9 +205,9 @@ function BuildView({ isAdmin }: Props) {
           {submitting ? 'กำลังอัปโหลด...' : 'เริ่ม Build'}
         </button>
       </div>
-      {error && <div style={{ color: 'crimson', marginBottom: 12 }}>{error}</div>}
+      {error && <div style={{ color: '#e5484d', marginBottom: 12 }}>{error}</div>}
       {currentJob && (
-        <div style={{ border: '1px solid #ddd', borderRadius: 6, padding: 16, marginBottom: 16 }}>
+        <div style={{ border: '1px solid var(--line)', borderRadius: 6, padding: 16, marginBottom: 16 }}>
           <strong>
             Job #{currentJob.id} — tag {currentJob.tag} — {statusLabel(currentJob.status)}
           </strong>
@@ -216,8 +216,8 @@ function BuildView({ isAdmin }: Props) {
               marginTop: 8,
               maxHeight: 320,
               overflowY: 'auto',
-              background: '#f7f7f7',
-              color: '#222',
+              background: 'var(--chip)',
+              color: 'var(--ink)',
               padding: 8,
               fontSize: 12,
               whiteSpace: 'pre-wrap',
@@ -230,7 +230,7 @@ function BuildView({ isAdmin }: Props) {
       <h3>ประวัติ Build ล่าสุด</h3>
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead>
-          <tr style={{ textAlign: 'left', borderBottom: '1px solid #ddd' }}>
+          <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
             <th style={{ padding: 6 }}>Profile</th>
             <th style={{ padding: 6 }}>Tag</th>
             <th style={{ padding: 6 }}>Source</th>
@@ -241,7 +241,7 @@ function BuildView({ isAdmin }: Props) {
         </thead>
         <tbody>
           {history.map((job) => (
-            <tr key={job.id} style={{ borderBottom: '1px solid #f0f0f0' }}>
+            <tr key={job.id} style={{ borderBottom: '1px solid var(--line)' }}>
               <td style={{ padding: 6 }}>{job.buildProfile?.label ?? '-'}</td>
               <td style={{ padding: 6, fontFamily: 'monospace' }}>{job.tag}</td>
               <td style={{ padding: 6 }}>{job.sourceName}</td>
@@ -254,7 +254,7 @@ function BuildView({ isAdmin }: Props) {
           ))}
           {history.length === 0 && (
             <tr>
-              <td colSpan={6} style={{ padding: 6, color: '#666' }}>
+              <td colSpan={6} style={{ padding: 6, color: 'var(--mut)' }}>
                 ยังไม่มีประวัติ build
               </td>
             </tr>

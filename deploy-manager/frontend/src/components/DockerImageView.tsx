@@ -60,7 +60,7 @@ function DockerImageView() {
     }
   }
   return (
-    <div style={{ maxWidth: 1000, margin: '32px auto', padding: '0 16px' }}>
+    <div className="card dm-view">
       <h2>Docker Images</h2>
       <div style={{ display: 'flex', gap: 12, marginBottom: 20, alignItems: 'center' }}>
         <select value={targetId ?? ''} onChange={(e) => setTargetId(Number(e.target.value))}>
@@ -74,13 +74,13 @@ function DockerImageView() {
           {loading ? 'กำลังโหลด...' : 'รีเฟรช'}
         </button>
       </div>
-      {error && <div style={{ color: 'crimson', marginBottom: 12 }}>{error}</div>}
+      {error && <div style={{ color: '#e5484d', marginBottom: 12 }}>{error}</div>}
       {groups.map((group) => (
-        <div key={group.serviceName} style={{ border: '1px solid #ddd', borderRadius: 6, padding: 16, marginBottom: 16 }}>
+        <div key={group.serviceName} style={{ border: '1px solid var(--line)', borderRadius: 6, padding: 16, marginBottom: 16 }}>
           <strong>{group.serviceName}</strong>
           <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 8 }}>
             <thead>
-              <tr style={{ textAlign: 'left', borderBottom: '1px solid #eee' }}>
+              <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
                 <th style={{ padding: 6 }}>Tag</th>
                 <th style={{ padding: 6 }}>Build เมื่อ</th>
                 <th style={{ padding: 6 }}>ขนาด</th>
@@ -92,7 +92,7 @@ function DockerImageView() {
               {group.images.map((img) => {
                 const key = `${img.repository}:${img.tag}`;
                 return (
-                  <tr key={key} style={{ borderBottom: '1px solid #f5f5f5' }}>
+                  <tr key={key} style={{ borderBottom: '1px solid var(--line)' }}>
                     <td style={{ padding: 6, fontFamily: 'monospace' }}>{img.tag}</td>
                     <td style={{ padding: 6 }}>{formatCreatedAt(img.createdAt)}</td>
                     <td style={{ padding: 6 }}>{img.size}</td>
@@ -119,7 +119,7 @@ function DockerImageView() {
               })}
               {group.images.length === 0 && (
                 <tr>
-                  <td colSpan={5} style={{ padding: 6, color: '#666' }}>
+                  <td colSpan={5} style={{ padding: 6, color: 'var(--mut)' }}>
                     ไม่พบ image สำหรับ service นี้
                   </td>
                 </tr>
@@ -129,7 +129,7 @@ function DockerImageView() {
         </div>
       ))}
       {groups.length === 0 && !loading && (
-        <div style={{ color: '#666' }}>ไม่มี service ให้แสดง (ตรวจสอบ composeFilePath ของ target นี้)</div>
+        <div style={{ color: 'var(--mut)' }}>ไม่มี service ให้แสดง (ตรวจสอบ composeFilePath ของ target นี้)</div>
       )}
     </div>
   );

@@ -90,9 +90,9 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
   }
 
   return (
-    <div style={{ maxWidth: 900, margin: '40px auto', fontFamily: 'sans-serif' }}>
+    <div className="card dm-view">
       <h2>Host Management</h2>
-      {error && <p style={{ color: 'red' }}>{error}</p>}
+      {error && <p style={{ color: '#e5484d' }}>{error}</p>}
       {isAdmin && (
         <form
           onSubmit={handleSubmit}
@@ -133,7 +133,7 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
       ) : (
         <table style={{ width: '100%', borderCollapse: 'collapse' }}>
           <thead>
-            <tr style={{ textAlign: 'left', borderBottom: '1px solid #ccc' }}>
+            <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
               <th style={{ padding: 8 }}>Name</th>
               <th style={{ padding: 8 }}>Host</th>
               <th style={{ padding: 8 }}>Port</th>
@@ -144,7 +144,7 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
           </thead>
           <tbody>
             {targets.map((t) => (
-              <tr key={t.id} style={{ borderBottom: '1px solid #eee' }}>
+              <tr key={t.id} style={{ borderBottom: '1px solid var(--line)' }}>
                 <td style={{ padding: 8 }}>{t.name}</td>
                 <td style={{ padding: 8 }}>{t.host}</td>
                 <td style={{ padding: 8 }}>{t.port}</td>
@@ -165,7 +165,7 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
                     </div>
                   ) : (
                     <>
-                      {t.composeFilePath || <span style={{ color: '#999' }}>(ยังไม่ตั้งค่า)</span>}
+                      {t.composeFilePath || <span style={{ color: 'var(--mut)' }}>(ยังไม่ตั้งค่า)</span>}
                       {isAdmin && (
                         <button style={{ marginLeft: 8 }} onClick={() => startEditCompose(t)}>
                           แก้ไข

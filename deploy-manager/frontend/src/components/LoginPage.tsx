@@ -28,34 +28,33 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
   }
 
   return (
-    <div style={{ maxWidth: 360, margin: '80px auto', fontFamily: 'sans-serif' }}>
-      <h1>Sign in</h1>
-      <form onSubmit={handleSubmit}>
-        <div style={{ marginBottom: 12 }}>
+    <div className="login-page">
+      <div className="login-box">
+        <h1>Deploy Manager</h1>
+        <div className="subtitle">Sign in to continue</div>
+        {error && <div className="error">{error}</div>}
+        <form onSubmit={handleSubmit}>
           <label>Email</label>
           <input
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
+            autoComplete="username"
             required
-            style={{ width: '100%', padding: 8, boxSizing: 'border-box' }}
           />
-        </div>
-        <div style={{ marginBottom: 12 }}>
           <label>Password</label>
           <input
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
+            autoComplete="current-password"
             required
-            style={{ width: '100%', padding: 8, boxSizing: 'border-box' }}
           />
-        </div>
-        {error && <p style={{ color: 'red' }}>{error}</p>}
-        <button type="submit" disabled={loading} style={{ width: '100%', padding: 10 }}>
-          {loading ? 'Signing in...' : 'Sign in'}
-        </button>
-      </form>
+          <button type="submit" disabled={loading}>
+            {loading ? 'Signing in...' : 'Login'}
+          </button>
+        </form>
+      </div>
     </div>
   );
 }

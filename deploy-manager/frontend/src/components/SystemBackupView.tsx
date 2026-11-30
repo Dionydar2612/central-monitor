@@ -90,14 +90,14 @@ export default function SystemBackupView() {
   }
 
   return (
-    <div style={{ maxWidth: 800, margin: '32px auto', padding: '0 16px', textAlign: 'left' }}>
+    <div className="card dm-view">
       <h2>System Backup</h2>
-      <p style={{ color: '#666', fontSize: 13 }}>
+      <p style={{ color: 'var(--mut)', fontSize: 13 }}>
         สำรอง/กู้คืนการตั้งค่าทั้งหมดของระบบนี้เอง (users, hosts, ssh keys, config paths, build profiles ฯลฯ)
         เผื่อกรณีตั้งค่าผิดโดยไม่ตั้งใจ — ไม่เกี่ยวกับ config/compose file บนเครื่อง target ซึ่งมีระบบ backup แยกของตัวเองอยู่แล้ว
       </p>
 
-      {error && <div style={{ color: 'crimson', marginBottom: 12 }}>{error}</div>}
+      {error && <div style={{ color: '#e5484d', marginBottom: 12 }}>{error}</div>}
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 20, alignItems: 'center' }}>
         <input
@@ -116,7 +116,7 @@ export default function SystemBackupView() {
 
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
         <thead>
-          <tr style={{ textAlign: 'left', borderBottom: '2px solid #ccc' }}>
+          <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
             <th style={{ padding: '6px 8px' }}>เวลา backup</th>
             <th style={{ padding: '6px 8px' }}>ป้ายกำกับ</th>
             <th style={{ padding: '6px 8px' }}>ขนาด</th>
@@ -125,7 +125,7 @@ export default function SystemBackupView() {
         </thead>
         <tbody>
           {backups.map((b) => (
-            <tr key={b.fileName} style={{ borderBottom: '1px solid #eee' }}>
+            <tr key={b.fileName} style={{ borderBottom: '1px solid var(--line)' }}>
               <td style={{ padding: '6px 8px', fontFamily: 'monospace' }}>{b.timestamp}</td>
               <td style={{ padding: '6px 8px' }}>{b.label ?? '-'}</td>
               <td style={{ padding: '6px 8px' }}>{formatSize(b.sizeBytes)}</td>
@@ -141,7 +141,7 @@ export default function SystemBackupView() {
           ))}
           {backups.length === 0 && !loading && (
             <tr>
-              <td colSpan={4} style={{ padding: 16, textAlign: 'center', color: '#666' }}>
+              <td colSpan={4} style={{ padding: 16, textAlign: 'center', color: 'var(--mut)' }}>
                 ยังไม่มี backup
               </td>
             </tr>

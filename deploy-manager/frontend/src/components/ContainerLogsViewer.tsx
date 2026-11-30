@@ -72,7 +72,7 @@ function ContainerLogsViewer({ targetId, service, onClose }: Props) {
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(0,0,0,0.4)',
+        background: 'rgba(8,14,28,.6)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -81,7 +81,7 @@ function ContainerLogsViewer({ targetId, service, onClose }: Props) {
     >
       <div
         style={{
-          background: '#fff',
+          background: 'var(--card)',
           width: 800,
           maxWidth: '92vw',
           maxHeight: '85vh',
@@ -108,7 +108,7 @@ function ContainerLogsViewer({ targetId, service, onClose }: Props) {
           </button>
         </div>
 
-        {error && <div style={{ color: 'crimson', marginBottom: 8 }}>{error}</div>}
+        {error && <div style={{ color: '#e5484d', marginBottom: 8 }}>{error}</div>}
 
         <pre
           style={{

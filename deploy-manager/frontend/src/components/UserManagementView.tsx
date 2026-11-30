@@ -170,11 +170,11 @@ export default function UserManagementView() {
   }
 
   return (
-    <div style={{ maxWidth: 1000, margin: '32px auto', padding: '0 16px', textAlign: 'left' }}>
+    <div className="card dm-view">
       <h2>User Management</h2>
-      {error && <div style={{ color: 'crimson', marginBottom: 12 }}>{error}</div>}
+      {error && <div style={{ color: '#e5484d', marginBottom: 12 }}>{error}</div>}
 
-      <div style={{ border: '1px dashed #bbb', borderRadius: 6, padding: 12, marginBottom: 20 }}>
+      <div style={{ border: '1px dashed var(--soft)', borderRadius: 6, padding: 12, marginBottom: 20 }}>
         <strong style={{ fontSize: 13 }}>เพิ่มผู้ใช้ใหม่ (Local)</strong>
         <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           <input
@@ -217,7 +217,7 @@ export default function UserManagementView() {
 
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
         <thead>
-          <tr style={{ textAlign: 'left', borderBottom: '2px solid #ccc' }}>
+          <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
             <th style={{ padding: '6px 8px' }}>Email</th>
             <th style={{ padding: '6px 8px' }}>ชื่อที่แสดง</th>
             <th style={{ padding: '6px 8px' }}>Role</th>
@@ -232,7 +232,7 @@ export default function UserManagementView() {
             const isEditing = editingId === u.id;
             const locked = !!u.lockedUntil && new Date(u.lockedUntil) > new Date();
             return (
-              <tr key={u.id} style={{ borderBottom: '1px solid #eee', verticalAlign: 'top' }}>
+              <tr key={u.id} style={{ borderBottom: '1px solid var(--line)', verticalAlign: 'top' }}>
                 <td style={{ padding: '6px 8px' }}>{u.email}</td>
                 <td style={{ padding: '6px 8px' }}>
                   {isEditing ? (
@@ -355,7 +355,7 @@ export default function UserManagementView() {
           })}
           {users.length === 0 && !loading && (
             <tr>
-              <td colSpan={7} style={{ padding: 16, textAlign: 'center', color: '#666' }}>
+              <td colSpan={7} style={{ padding: 16, textAlign: 'center', color: 'var(--mut)' }}>
                 ไม่มีข้อมูล
               </td>
             </tr>

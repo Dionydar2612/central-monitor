@@ -51,7 +51,7 @@ export default function TerminalView() {
   }, [autoRefresh, load]);
 
   return (
-    <div style={{ maxWidth: 900, margin: '40px auto', fontFamily: 'sans-serif' }}>
+    <div className="card dm-view">
       <h2>Terminal View (read-only)</h2>
 
       <div style={{ display: 'flex', gap: 12, marginBottom: 12, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -77,8 +77,8 @@ export default function TerminalView() {
               style={{
                 marginRight: 6,
                 fontWeight: tab === selectedTab ? 'bold' : 'normal',
-                background: tab === selectedTab ? '#333' : '#eee',
-                color: tab === selectedTab ? '#fff' : '#000',
+                background: tab === selectedTab ? 'var(--blue)' : 'var(--chip)',
+                color: tab === selectedTab ? '#fff' : 'var(--mut)',
                 border: 'none',
                 padding: '6px 12px',
                 borderRadius: 4,
@@ -104,11 +104,11 @@ export default function TerminalView() {
         </label>
       </div>
 
-      {error && <p style={{ color: 'red' }}>{error}</p>}
+      {error && <p style={{ color: '#e5484d' }}>{error}</p>}
 
       {result && (
         <div>
-          <div style={{ fontSize: 12, color: '#666', marginBottom: 6 }}>
+          <div style={{ fontSize: 12, color: 'var(--mut)', marginBottom: 6 }}>
             {result.target} · {result.tab} · updated{' '}
             {new Date(result.generatedAt).toLocaleTimeString()}
           </div>

@@ -52,7 +52,7 @@ export default function Ms365SettingsView() {
   }
 
   return (
-    <div style={{ maxWidth: 640, margin: '32px auto', padding: '0 16px', textAlign: 'left' }}>
+    <div className="card dm-view">
       <h2>MS365 / Entra ID Settings</h2>
 
       <div
@@ -69,7 +69,7 @@ export default function Ms365SettingsView() {
         เตรียมค่าที่จำเป็นไว้ล่วงหน้าได้เท่านั้น ระบบจะยังคง login ด้วย Local account เป็นหลัก
       </div>
 
-      {error && <div style={{ color: 'crimson', marginBottom: 12 }}>{error}</div>}
+      {error && <div style={{ color: '#e5484d', marginBottom: 12 }}>{error}</div>}
 
       {loading ? (
         <div>กำลังโหลด...</div>
@@ -115,7 +115,7 @@ export default function Ms365SettingsView() {
             </button>
           </div>
           {settings && (
-            <div style={{ fontSize: 12, color: '#666' }}>
+            <div style={{ fontSize: 12, color: 'var(--mut)' }}>
               อัปเดตล่าสุด: {new Date(settings.updatedAt).toLocaleString()}
             </div>
           )}

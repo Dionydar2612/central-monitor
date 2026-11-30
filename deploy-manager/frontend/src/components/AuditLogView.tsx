@@ -75,7 +75,7 @@ export default function AuditLogView() {
   }, [targetId, operationType]);
 
   return (
-    <div style={{ textAlign: 'left' }}>
+    <div className="card dm-view">
       <h2>Audit Log</h2>
 
       <div style={{ display: 'flex', gap: 12, marginBottom: 12, alignItems: 'center' }}>
@@ -112,7 +112,7 @@ export default function AuditLogView() {
 
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
         <thead>
-          <tr style={{ textAlign: 'left', borderBottom: '2px solid #ccc' }}>
+          <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
             <th style={{ padding: '6px 8px' }}>เวลาเริ่ม</th>
             <th style={{ padding: '6px 8px' }}>ผู้ทำรายการ</th>
             <th style={{ padding: '6px 8px' }}>Operation</th>
@@ -125,7 +125,7 @@ export default function AuditLogView() {
         </thead>
         <tbody>
           {logs.map((log) => (
-            <tr key={log.id} style={{ borderBottom: '1px solid #eee' }}>
+            <tr key={log.id} style={{ borderBottom: '1px solid var(--line)' }}>
               <td style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>{toBangkokTime(log.startedAt)}</td>
               <td style={{ padding: '6px 8px' }}>{log.userEmail}</td>
               <td style={{ padding: '6px 8px' }}>{log.operationType}</td>
@@ -145,7 +145,7 @@ export default function AuditLogView() {
           ))}
           {logs.length === 0 && !loading && (
             <tr>
-              <td colSpan={8} style={{ padding: 16, textAlign: 'center', color: '#666' }}>
+              <td colSpan={8} style={{ padding: 16, textAlign: 'center', color: 'var(--mut)' }}>
                 ไม่มีข้อมูล
               </td>
             </tr>

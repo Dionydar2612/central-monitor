@@ -81,22 +81,22 @@ export default function SshKeyManagement() {
   }
 
   return (
-    <div style={{ maxWidth: 800, margin: '40px auto', fontFamily: 'sans-serif' }}>
+    <div className="card dm-view">
       <h2>My SSH Keys (แยกตาม target)</h2>
-      <p style={{ color: '#666', fontSize: 14 }}>
+      <p style={{ color: 'var(--mut)', fontSize: 14 }}>
         ต้องมี private key แยกต่างหากสำหรับแต่ละ target ที่ต้องการสั่ง operation รวมถึงตั้งค่าว่าต้องใช้
         sudo หรือไม่เมื่อรันคำสั่งด้วย user นี้บนเครื่องนั้น ระบบเก็บ private key/sudo password แบบเข้ารหัส
         และจะไม่แสดงค่ากลับมาให้ดูอีกหลังบันทึกแล้ว
       </p>
 
-      {error && <p style={{ color: 'red' }}>{error}</p>}
+      {error && <p style={{ color: '#e5484d' }}>{error}</p>}
 
       {loading ? (
         <p>Loading...</p>
       ) : (
         <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 20 }}>
           <thead>
-            <tr style={{ textAlign: 'left', borderBottom: '1px solid #ccc' }}>
+            <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
               <th style={{ padding: 8 }}></th>
               <th style={{ padding: 8 }}>Target</th>
               <th style={{ padding: 8 }}>Host</th>
@@ -112,9 +112,9 @@ export default function SshKeyManagement() {
                   key={t.id}
                   onClick={() => setSelectedTargetId(t.id)}
                   style={{
-                    borderBottom: '1px solid #eee',
+                    borderBottom: '1px solid var(--line)',
                     cursor: 'pointer',
-                    background: selectedTargetId === t.id ? '#eef' : undefined,
+                    background: selectedTargetId === t.id ? 'var(--fill)' : undefined,
                   }}
                 >
                   <td style={{ padding: 8 }}>
@@ -124,9 +124,9 @@ export default function SshKeyManagement() {
                   <td style={{ padding: 8 }}>{t.host}</td>
                   <td style={{ padding: 8 }}>
                     {key ? (
-                      <span style={{ color: 'green' }}>ตั้งค่าแล้ว ({key.fingerprint})</span>
+                      <span style={{ color: '#0a9a60' }}>ตั้งค่าแล้ว ({key.fingerprint})</span>
                     ) : (
-                      <span style={{ color: '#b45309' }}>ยังไม่มี</span>
+                      <span style={{ color: '#c27c00' }}>ยังไม่มี</span>
                     )}
                   </td>
                   <td style={{ padding: 8 }}>{key ? key.sudoMode : '-'}</td>
@@ -138,13 +138,13 @@ export default function SshKeyManagement() {
       )}
 
       {selectedTargetId != null && (
-        <div style={{ borderTop: '1px solid #ddd', paddingTop: 16 }}>
+        <div style={{ borderTop: '1px solid var(--line)', paddingTop: 16 }}>
           <h3>
             Key สำหรับ: {targets.find((t) => t.id === selectedTargetId)?.name ?? selectedTargetId}
           </h3>
 
           {keyForSelected && (
-            <div style={{ background: '#f5f5f5', padding: 16, borderRadius: 6, marginBottom: 16 }}>
+            <div style={{ background: 'var(--chip)', padding: 16, borderRadius: 6, marginBottom: 16 }}>
               <p>
                 <strong>Fingerprint:</strong> {keyForSelected.fingerprint}
               </p>

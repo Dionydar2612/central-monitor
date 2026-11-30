@@ -152,7 +152,7 @@ function ServiceConfigEditor({ targetId, serviceName, onClose }: Props) {
       style={{
         position: 'fixed',
         inset: 0,
-        background: 'rgba(0,0,0,0.4)',
+        background: 'rgba(8,14,28,.6)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -161,7 +161,7 @@ function ServiceConfigEditor({ targetId, serviceName, onClose }: Props) {
     >
       <div
         style={{
-          background: '#fff',
+          background: 'var(--card)',
           width: 760,
           maxWidth: '90vw',
           maxHeight: '85vh',
@@ -178,8 +178,8 @@ function ServiceConfigEditor({ targetId, serviceName, onClose }: Props) {
             ปิด
           </button>
         </div>
-        {error && <div style={{ color: 'crimson', marginBottom: 8 }}>{error}</div>}
-        <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid #ddd', flexWrap: 'wrap' }}>
+        {error && <div style={{ color: '#e5484d', marginBottom: 8 }}>{error}</div>}
+        <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--line)', flexWrap: 'wrap' }}>
           {files.map((f) => (
             <button
               key={f.label}
@@ -200,7 +200,7 @@ function ServiceConfigEditor({ targetId, serviceName, onClose }: Props) {
         </div>
         {activeLabel ? (
           <>
-            <div style={{ fontSize: 12, color: '#666', margin: '8px 0' }}>
+            <div style={{ fontSize: 12, color: 'var(--mut)', margin: '8px 0' }}>
               {files.find((f) => f.label === activeLabel)?.filePath}
             </div>
             <textarea
@@ -214,8 +214,8 @@ function ServiceConfigEditor({ targetId, serviceName, onClose }: Props) {
                 fontSize: 13,
                 padding: 8,
                 whiteSpace: 'pre',
-                background: '#fff',
-                color: '#222',
+                background: 'var(--card)',
+                color: 'var(--ink)',
               }}
             />
             <div style={{ marginTop: 12, display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -230,18 +230,18 @@ function ServiceConfigEditor({ targetId, serviceName, onClose }: Props) {
               <div
                 style={{
                   marginTop: 12,
-                  border: '1px solid #ddd',
+                  border: '1px solid var(--line)',
                   borderRadius: 6,
                   padding: 12,
                 }}
               >
                 {loadingBackups ? (
-                  <div style={{ color: '#666' }}>กำลังโหลด...</div>
+                  <div style={{ color: 'var(--mut)' }}>กำลังโหลด...</div>
                 ) : backups.length === 0 ? (
-                  <div style={{ color: '#666' }}>ยังไม่มี backup สำหรับไฟล์นี้</div>
+                  <div style={{ color: 'var(--mut)' }}>ยังไม่มี backup สำหรับไฟล์นี้</div>
                 ) : (
                   backups.map((b) => (
-                    <div key={b.backupPath} style={{ borderBottom: '1px solid #f0f0f0', padding: '6px 0' }}>
+                    <div key={b.backupPath} style={{ borderBottom: '1px solid var(--line)', padding: '6px 0' }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span style={{ fontSize: 12, fontFamily: 'monospace' }}>{b.timestamp}</span>
                         <div style={{ display: 'flex', gap: 6 }}>
@@ -265,7 +265,7 @@ function ServiceConfigEditor({ targetId, serviceName, onClose }: Props) {
                       {previewPath === b.backupPath && (
                         <div style={{ marginTop: 8 }}>
                           {loadingPreview ? (
-                            <div style={{ color: '#666' }}>กำลังโหลด preview...</div>
+                            <div style={{ color: 'var(--mut)' }}>กำลังโหลด preview...</div>
                           ) : (
                             <>
                               <textarea
@@ -277,8 +277,8 @@ function ServiceConfigEditor({ targetId, serviceName, onClose }: Props) {
                                   fontFamily: 'monospace',
                                   fontSize: 12,
                                   padding: 8,
-                                  background: '#f7f7f7',
-                                  color: '#222',
+                                  background: 'var(--chip)',
+                                  color: 'var(--ink)',
                                   whiteSpace: 'pre',
                                 }}
                               />
@@ -303,7 +303,7 @@ function ServiceConfigEditor({ targetId, serviceName, onClose }: Props) {
             )}
           </>
         ) : (
-          <div style={{ padding: 20, color: '#666' }}>
+          <div style={{ padding: 20, color: 'var(--mut)' }}>
             ยังไม่มีไฟล์ config ที่ตั้งไว้สำหรับ service นี้ — ให้ admin ไปตั้งค่าที่หน้า "Config Files" ก่อน
           </div>
         )}

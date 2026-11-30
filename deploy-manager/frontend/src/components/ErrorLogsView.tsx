@@ -74,7 +74,7 @@ function ErrorLogsView() {
   }
 
   return (
-    <div style={{ maxWidth: 900, margin: '32px auto', padding: '0 16px' }}>
+    <div className="card dm-view">
       <h2>Error Logs</h2>
 
       <div style={{ display: 'flex', gap: 12, marginBottom: 16, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -98,11 +98,11 @@ function ErrorLogsView() {
         </button>
       </div>
 
-      {error && <div style={{ color: 'crimson', marginBottom: 12 }}>{error}</div>}
+      {error && <div style={{ color: '#e5484d', marginBottom: 12 }}>{error}</div>}
 
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead>
-          <tr style={{ textAlign: 'left', borderBottom: '1px solid #ddd' }}>
+          <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
             <th style={{ padding: 6 }}>Filename</th>
             <th style={{ padding: 6 }}>ขนาด</th>
             <th style={{ padding: 6 }}>แก้ไขล่าสุด</th>
@@ -111,7 +111,7 @@ function ErrorLogsView() {
         </thead>
         <tbody>
           {files.map((f) => (
-            <tr key={f.name} style={{ borderBottom: '1px solid #f0f0f0' }}>
+            <tr key={f.name} style={{ borderBottom: '1px solid var(--line)' }}>
               <td style={{ padding: 6, fontFamily: 'monospace' }}>{f.name}</td>
               <td style={{ padding: 6 }}>{formatSize(f.size)}</td>
               <td style={{ padding: 6 }}>{new Date(f.modifiedAt).toLocaleString()}</td>
@@ -122,7 +122,7 @@ function ErrorLogsView() {
           ))}
           {files.length === 0 && !loading && (
             <tr>
-              <td colSpan={4} style={{ padding: 6, color: '#666' }}>
+              <td colSpan={4} style={{ padding: 6, color: 'var(--mut)' }}>
                 ไม่มีไฟล์ในโฟลเดอร์นี้
               </td>
             </tr>
