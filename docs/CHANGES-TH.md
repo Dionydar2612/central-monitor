@@ -1,5 +1,5 @@
 # เพิ่มเติม (30 พ.ย. 2026): Intellex Deploy Manager อยู่ใน Central Monitor (พอร์ต 8091)
-- โค้ดอยู่ที่ `deploy-manager/` · container `central-deploy-backend` + `central-deploy-frontend` (profile `deploy-manager` ปิดไว้เป็นค่าเริ่มต้น)
+- โค้ดอยู่ที่ `deploy-manager/` · container `central-deploy-backend` + `central-deploy-frontend` (profile `deploy-manager` · install.sh / cm-update เปิดให้อัตโนมัติ ปิดได้ด้วย `DEPLOY_MANAGER_ENABLED=0`)
 - Settings: การ์ด **Deploy Manager ↗** ข้าง Apps & Web / Network & Security / NTP (เห็นเมื่อเปิด profile) เปิดแท็บใหม่ที่พอร์ต 8091
   -> หน้า login ของ Deploy Manager เอง (บัญชีแยกจาก Central Monitor)
 - install.sh สร้าง `DEPLOY_SESSION_SECRET` / `DEPLOY_SSH_KEY_SECRET` ให้ · ข้อมูลอยู่ใน volume `central-monitor_deploy-data`

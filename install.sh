@@ -173,6 +173,18 @@ for v in DEPLOY_SESSION_SECRET DEPLOY_SSH_KEY_SECRET; do
     echo "$v=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')" >> docker/.env
   fi
 done
+# เปิด Deploy Manager อัตโนมัติ (เพิ่ม deploy-manager ใน COMPOSE_PROFILES) · ไม่ต้องการ: ใส่ DEPLOY_MANAGER_ENABLED=0 ใน docker/.env
+if ! grep -q '^DEPLOY_MANAGER_ENABLED=0' docker/.env; then
+  if grep -q '^COMPOSE_PROFILES=' docker/.env; then
+    if ! grep '^COMPOSE_PROFILES=' docker/.env | grep -q 'deploy-manager'; then
+      sed -i -E 's/^COMPOSE_PROFILES=[[:space:]]*$/COMPOSE_PROFILES=deploy-manager/; t; s/^(COMPOSE_PROFILES=.*[^[:space:]])[[:space:]]*$/\1,deploy-manager/' docker/.env
+      echo "เปิด Deploy Manager (COMPOSE_PROFILES += deploy-manager) -> พอร์ต ${DEPLOY_MANAGER_PORT:-8091}"
+    fi
+  else
+    echo "COMPOSE_PROFILES=deploy-manager" >> docker/.env
+    echo "เปิด Deploy Manager (COMPOSE_PROFILES=deploy-manager) -> พอร์ต 8091"
+  fi
+fi
 if [ ! -f keys/agent-tls/cert.pem ] || [ ! -f keys/agent-tls/key.pem ]; then
   run_o bash scripts/make-cert.sh agent >/dev/null && echo "สร้างใบรับรอง keys/agent-tls/ (cm-agent ใช้ตรวจ central)"
 fi

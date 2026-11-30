@@ -13,7 +13,8 @@
 
 ## เปิดใช้
 
-1. แก้ `docker/.env` เพิ่ม `deploy-manager` ใน `COMPOSE_PROFILES` เช่น `COMPOSE_PROFILES=puller,deploy-manager`
+1. `cm-update` / install.sh เพิ่ม `deploy-manager` ใน `COMPOSE_PROFILES` ของ `docker/.env` ให้อัตโนมัติ
+   (ไม่ต้องการ: ตั้ง `DEPLOY_MANAGER_ENABLED=0` แล้วเอา `deploy-manager` ออกจาก `COMPOSE_PROFILES`)
 2. ตรวจว่ามี `DEPLOY_SESSION_SECRET` และ `DEPLOY_SSH_KEY_SECRET` (install.sh สร้างให้ ถ้าไม่มีให้รัน `openssl rand -hex 32` ใส่เอง)
    - **ห้ามเปลี่ยน `DEPLOY_SSH_KEY_SECRET` หลังใช้งานแล้ว** ไม่อย่างนั้น SSH key ที่เก็บไว้จะถอดรหัสไม่ได้
 3. `cm-update --rebuild`
@@ -31,5 +32,5 @@
 - การ build ต้องดาวน์โหลดแพ็กเกจ npm (ต่างจากส่วนอื่นของ central) · compose ตั้ง `build.network: host` ไว้แล้ว
   ถ้าเครื่อง central ออกเน็ตไม่ได้ ให้ build image บนเครื่องที่ออกเน็ตได้ แล้ว `docker save` / `docker load`
   ชื่อ image `central-deploy-backend:local` และ `central-deploy-frontend:local`
-- ถ้าไม่เปิด profile นี้ `cm-update` ปกติจะไม่ build / ไม่รัน Deploy Manager เลย
+- ตั้ง `DEPLOY_MANAGER_ENABLED=0` + เอา profile ออก -> `cm-update` จะไม่ build / ไม่รัน Deploy Manager และการ์ดใน Settings จะซ่อน
 - สำรองข้อมูล: backup volume `central-monitor_deploy-data`
