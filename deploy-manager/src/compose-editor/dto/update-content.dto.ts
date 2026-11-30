@@ -1,0 +1,10 @@
+import { IsString, MinLength } from 'class-validator';
+
+export class UpdateContentDto {
+  @IsString()
+  content!: string;
+
+  @IsString()
+  @MinLength(1)
+  cmTicket!: string;
+}

@@ -493,6 +493,16 @@ function readForm() {
     };
 }
 
+/* ---------- การ์ด Intellex Deploy Manager (เปิดแท็บใหม่ · login ของ Deploy Manager เอง) ---------- */
+async function loadLinks() {
+    try {
+        const d = (await api("GET", "/api/links")).deploy_manager || {};
+        if (!d.enabled) return;
+        $("dmLink").href = d.url || `${location.protocol}//${location.hostname}:${d.port || 8091}/`;
+        $("dmLink").hidden = false;
+    } catch (e) { /* ไม่แสดงการ์ด */ }
+}
+
 /* ---------- Windows แบบ cm-agent: ค่าที่ตั้งก่อนติดตั้ง + ติดตั้ง / ถอนจากหน้าเว็บ + zip ---------- */
 const AG_INT = ["metrics_interval", "heartbeat_interval", "event_interval", "log_refresh", "flush", "inventory_minutes"];
 const AG_FEAT = ["metrics", "logs", "software", "processes"];
@@ -1281,7 +1291,7 @@ document.addEventListener("DOMContentLoaded", () => {
             loadTargets(); loadAlerts();
             return;
         }
-        loadTargets(); loadUsers(); loadRetention(); loadAlerts(); loadNotify();
+        loadTargets(); loadUsers(); loadRetention(); loadAlerts(); loadNotify(); loadLinks();
         if (SHOW_CHECKS) loadChecks();
     })();
 });

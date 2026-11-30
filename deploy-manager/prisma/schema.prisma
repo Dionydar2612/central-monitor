@@ -1,0 +1,163 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model User {
+  id                 Int        @id @default(autoincrement())
+  email              String     @unique
+  displayName        String?
+  role               String     @default("STAFF") // "ADMIN" | "STAFF"
+  authProvider       String     @default("LOCAL") // "LOCAL" | "MICROSOFT365" — last method actually used to log in
+  passwordHash       String?
+  failedLoginCount   Int        @default(0)
+  lockedUntil        DateTime?
+  // Per-user login method toggles (v1: only localLoginEnabled is functional;
+  // ms365LoginEnabled/ms365LinkedEmail are prepared ahead of time for when
+  // MS365/Entra ID login is approved and wired up — no OAuth flow exists yet).
+  localLoginEnabled  Boolean    @default(true)
+  ms365LoginEnabled  Boolean    @default(false)
+  ms365LinkedEmail   String?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+  sshKeys            SshKey[]
+  buildJobs          BuildJob[]
+}
+
+model Target {
+  id              Int             @id @default(autoincrement())
+  name            String          @unique
+  host            String
+  port            Int             @default(22)
+  sshUsername     String
+  composeFilePath String?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+  sshKeys         SshKey[]
+  serviceConfigs  ServiceConfig[]
+  buildJobs       BuildJob[]
+  buildProfiles   BuildProfile[]
+  logFolders      LogFolder[]
+}
+
+model SshKey {
+  id                    Int      @id @default(autoincrement())
+  userId                Int
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  targetId              Int
+  target                Target   @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  publicKey             String
+  fingerprint           String
+  encryptedPrivateKey   String
+  sudoMode              String   @default("none") // "none" | "nopasswd" | "password"
+  encryptedSudoPassword String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@unique([userId, targetId])
+}
+
+model ServiceConfig {
+  id          Int                 @id @default(autoincrement())
+  targetId    Int
+  target      Target              @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  serviceName String
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+  files       ServiceConfigFile[]
+
+  @@unique([targetId, serviceName])
+}
+
+model ServiceConfigFile {
+  id              Int           @id @default(autoincrement())
+  serviceConfigId Int
+  serviceConfig   ServiceConfig @relation(fields: [serviceConfigId], references: [id], onDelete: Cascade)
+  label           String
+  filePath        String
+  createdAt       DateTime      @default(now())
+
+  @@unique([serviceConfigId, label])
+}
+
+// A named build script per target — e.g. "web" -> /opt/app/build_web_images.sh,
+// "worker" -> /opt/app/build_worker.sh. Lets one target support more than one
+// build script/service, unlike the earlier single Target.buildScriptPath.
+model BuildProfile {
+  id         Int        @id @default(autoincrement())
+  targetId   Int
+  target     Target     @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  label      String
+  scriptPath String
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+  buildJobs  BuildJob[]
+
+  @@unique([targetId, label])
+}
+
+model BuildJob {
+  id             Int          @id @default(autoincrement())
+  targetId       Int
+  target         Target       @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  buildProfileId Int
+  buildProfile   BuildProfile @relation(fields: [buildProfileId], references: [id], onDelete: Cascade)
+  userId         Int
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tag            String
+  sourceName     String
+  status         String       @default("running") // "running" | "success" | "failed"
+  exitCode       Int?
+  log            String       @default("")
+  startedAt      DateTime     @default(now())
+  finishedAt     DateTime?
+}
+
+model LogFolder {
+  id              Int      @id @default(autoincrement())
+  targetId        Int
+  target          Target   @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  label           String
+  folderPath      String
+  filenamePattern String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@unique([targetId, label])
+}
+
+// No hard foreign keys on purpose — audit rows must survive even if the
+// referenced user/target is later deleted, so we snapshot the readable
+// fields (email, target name) directly instead of relying purely on joins.
+model AuditLog {
+  id            Int       @id @default(autoincrement())
+  userId        Int
+  userEmail     String
+  authProvider  String
+  operationType String
+  targetId      Int?
+  targetName    String?
+  detail        String?
+  cmTicket      String?
+  result        String    @default("running") // "running" | "success" | "failed"
+  errorSummary  String?
+  startedAt     DateTime  @default(now())
+  finishedAt    DateTime?
+}
+
+// Singleton settings row (always id = 1) for the future MS365/Entra ID login
+// integration. Not read by any login flow yet in v1 — this only lets an
+// admin pre-fill the values ahead of approval, per explicit request.
+model Ms365Settings {
+  id              Int      @id @default(1)
+  enabled         Boolean  @default(false)
+  tenantId        String?
+  clientId        String?
+  clientSecret    String?
+  redirectUri     String?
+  updatedAt       DateTime @updatedAt
+}

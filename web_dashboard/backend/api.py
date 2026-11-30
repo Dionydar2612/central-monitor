@@ -73,6 +73,7 @@ logic จริงแยกอยู่ในโมดูลของตัว�
     POST /api/targets/<name>/winrm-uninstall  ถอนทุกอย่างออกจากเครื่อง Windows จากหน้าเว็บ (+ ลบเครื่องออกจาก central)
 """
 
+import os
 import re
 import time
 
@@ -1468,6 +1469,19 @@ def targets_windows_setup():
     from flask import Response
     return Response(blob, mimetype="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
+
+@app.get("/api/links")
+def ui_links():
+    """ระบบอื่นที่เปิดจากหน้า Settings: Intellex Deploy Manager (profile deploy-manager ใน docker/.env)
+    url ว่าง = หน้าเว็บใช้ http(s)://<host เดียวกับ central>:<port>"""
+    profiles = {p.strip() for p in os.environ.get("COMPOSE_PROFILES", "").split(",")}
+    try:
+        port = int(os.environ.get("DEPLOY_MANAGER_PORT") or 8091)
+    except ValueError:
+        port = 8091
+    return jsonify({"deploy_manager": {"enabled": "deploy-manager" in profiles, "port": port,
+                                        "url": os.environ.get("DEPLOY_MANAGER_URL", "").strip()}})
 
 
 @app.get("/api/agent-info")

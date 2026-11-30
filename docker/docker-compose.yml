@@ -26,6 +26,7 @@
 #   COMPOSE_PROFILES=bundled-prometheus            ใช้ Prometheus ที่มากับ stack (ค่าเริ่มต้น)
 #   COMPOSE_PROFILES=                              ใช้ Prometheus ที่มีอยู่แล้วบน server
 #   COMPOSE_PROFILES=bundled-prometheus,cadvisor   เพิ่ม cAdvisor (ใช้สิทธิ์ privileged)
+#   COMPOSE_PROFILES=bundled-prometheus,deploy-manager   เพิ่ม Intellex Deploy Manager (พอร์ต 8091)
 #
 # path ในไฟล์นี้ใช้ ".." เพราะไฟล์อยู่ใน docker/ แต่ข้อมูลอยู่ที่โฟลเดอร์ราก
 #   ../config  ../data  ../keys  ../start_push_log  ../metrics
@@ -185,6 +186,58 @@ services:
       - .env          # ใช้ OPENSEARCH_ADMIN_PASSWORD ใน otelcol.yaml
     environment:
       TZ: Asia/Bangkok
+    restart: unless-stopped
+    logging: *default-logging
+
+
+  # ---------------------------------------------------------------
+  # Intellex Deploy Manager (profile deploy-manager) : build / compose up-down / config / log ของเครื่องปลายทาง
+  #   ผ่าน SSH · มี login / user / role / audit ของตัวเอง (แยกจาก Central Monitor)
+  #   เปิดที่ http://<central>:8091 (การ์ดในหน้า Settings) · frontend (nginx) ส่ง /api ไป deploy-backend ใน network นี้
+  #   โค้ด: deploy-manager/  · ข้อมูล (SQLite + system-backups): volume central-monitor_deploy-data
+  #   build ต้องดาวน์โหลด npm package -> build.network: host (ใช้ DNS ของเครื่อง)
+  # ---------------------------------------------------------------
+  deploy-backend:
+    profiles: ["deploy-manager"]
+    build:
+      context: ../deploy-manager
+      dockerfile: Dockerfile
+      network: host
+    image: central-deploy-backend:local
+    container_name: central-deploy-backend
+    hostname: deploy-backend
+    networks:
+      - central-net
+    environment:
+      DATABASE_URL: file:/data/dev.db
+      PORT: "3000"
+      SESSION_SECRET: ${DEPLOY_SESSION_SECRET:-}
+      SSH_KEY_ENCRYPTION_SECRET: ${DEPLOY_SSH_KEY_SECRET:-}
+      FRONTEND_ORIGIN: ${DEPLOY_MANAGER_ORIGIN:-http://localhost:8091}
+      LOGIN_MAX_ATTEMPTS: "5"
+      LOGIN_LOCKOUT_MINUTES: "15"
+      TZ: Asia/Bangkok
+    volumes:
+      - deploy-data:/data
+    restart: unless-stopped
+    logging: *default-logging
+
+  deploy-frontend:
+    profiles: ["deploy-manager"]
+    build:
+      context: ../deploy-manager/frontend
+      dockerfile: Dockerfile
+      network: host
+      args:
+        VITE_API_BASE_URL: /api
+    image: central-deploy-frontend:local
+    container_name: central-deploy-frontend
+    depends_on:
+      - deploy-backend
+    networks:
+      - central-net
+    ports:
+      - "${DEPLOY_MANAGER_BIND:-${CENTRAL_WEB_BIND:-127.0.0.1}}:${DEPLOY_MANAGER_PORT:-8091}:80"
     restart: unless-stopped
     logging: *default-logging
 
@@ -461,3 +514,7 @@ volumes:
   # ใบรับรองของ central-agent-gw (คัดลอกจาก keys/agent-tls โดย buffer-init)
   agent-tls:
     name: central-monitor_agent-tls
+
+  # Intellex Deploy Manager: SQLite + system-backups
+  deploy-data:
+    name: central-monitor_deploy-data

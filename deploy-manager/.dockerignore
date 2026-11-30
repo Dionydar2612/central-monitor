@@ -1,0 +1,10 @@
+node_modules
+dist
+generated
+dev.db
+dev.db-*
+system-backups
+frontend
+.git
+*.md
+.env

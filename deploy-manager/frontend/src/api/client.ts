@@ -1,0 +1,42 @@
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:3000';
+function getToken(): string | null {
+  const stored = localStorage.getItem('auth');
+  if (!stored) return null;
+  try {
+    return JSON.parse(stored).accessToken ?? null;
+  } catch {
+    return null;
+  }
+}
+export async function apiFetch(path: string, options: RequestInit = {}) {
+  const token = getToken();
+  const headers: HeadersInit = {
+    'Content-Type': 'application/json',
+    ...(options.headers || {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+  const res = await fetch(`${API_BASE_URL}${path}`, { ...options, headers });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    const message = Array.isArray(body.message) ? body.message.join(', ') : body.message;
+    throw new Error(message || `Request failed (${res.status})`);
+  }
+  return res.json();
+}
+
+// Separate from apiFetch on purpose: multipart/form-data uploads must NOT
+// have a manual Content-Type set, since the browser needs to generate its
+// own boundary parameter for FormData bodies.
+export async function apiUpload(path: string, formData: FormData) {
+  const token = getToken();
+  const headers: HeadersInit = {
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+  const res = await fetch(`${API_BASE_URL}${path}`, { method: 'POST', body: formData, headers });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    const message = Array.isArray(body.message) ? body.message.join(', ') : body.message;
+    throw new Error(message || `Request failed (${res.status})`);
+  }
+  return res.json();
+}

@@ -1,0 +1,137 @@
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { SshKeyService } from '../ssh-key/ssh-key.service';
+import { SshExecService } from '../terminal/ssh-exec.service';
+
+function shQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+function isSafeFilename(name: string): boolean {
+  return name.length > 0 && !name.includes('/') && !name.includes('..');
+}
+
+@Injectable()
+export class LogViewerService {
+  constructor(
+    private prisma: PrismaService,
+    private sshKeyService: SshKeyService,
+    private sshExecService: SshExecService,
+  ) {}
+
+  listFoldersForTarget(targetId: number) {
+    return this.prisma.logFolder.findMany({
+      where: { targetId },
+      orderBy: { label: 'asc' },
+    });
+  }
+
+  upsertFolder(targetId: number, label: string, folderPath: string, filenamePattern?: string) {
+    return this.prisma.logFolder.upsert({
+      where: { targetId_label: { targetId, label } },
+      update: { folderPath, filenamePattern: filenamePattern ?? null },
+      create: { targetId, label, folderPath, filenamePattern: filenamePattern ?? null },
+    });
+  }
+
+  async removeFolder(targetId: number, label: string) {
+    await this.prisma.logFolder
+      .delete({ where: { targetId_label: { targetId, label } } })
+      .catch(() => undefined);
+    return { deleted: true };
+  }
+
+  private async getFolderOrThrow(targetId: number, label: string) {
+    const folder = await this.prisma.logFolder.findUnique({
+      where: { targetId_label: { targetId, label } },
+    });
+    if (!folder) throw new NotFoundException('Log folder not configured for this target');
+    return folder;
+  }
+
+  private async connectionParams(userId: number, targetId: number) {
+    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
+    if (!target) throw new NotFoundException('Target machine not found');
+    const privateKey = await this.sshKeyService.getDecryptedPrivateKeyForUserAndTarget(
+      userId,
+      targetId,
+    );
+    const sudoPrefix = await this.sshKeyService.getSudoPrefixForUserAndTarget(userId, targetId);
+    const sudoPassword = await this.sshKeyService.getDecryptedSudoPasswordForUserAndTarget(
+      userId,
+      targetId,
+    );
+    return {
+      host: target.host,
+      port: target.port,
+      username: target.sshUsername,
+      privateKey,
+      sudoPrefix,
+      sudoPassword: sudoPassword ?? undefined,
+    };
+  }
+
+  async listFiles(userId: number, targetId: number, label: string) {
+    const folder = await this.getFolderOrThrow(targetId, label);
+    const conn = await this.connectionParams(userId, targetId);
+
+    const nameFilter = folder.filenamePattern ? ` -name ${shQuote(folder.filenamePattern)}` : '';
+    const command = `${conn.sudoPrefix}find ${shQuote(folder.folderPath)} -maxdepth 1 -type f${nameFilter} -printf '%f\\t%s\\t%T@\\n'`;
+
+    const result = await this.sshExecService.exec({
+      host: conn.host,
+      port: conn.port,
+      username: conn.username,
+      privateKey: conn.privateKey,
+      command,
+      sudoPassword: conn.sudoPassword,
+    });
+
+    if (result.code !== 0) {
+      const message = result.stderr.trim() || result.stdout.trim() || `exit code ${result.code}`;
+      throw new BadRequestException(`Failed to list log files: ${message.slice(0, 2000)}`);
+    }
+
+    const files = result.stdout
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0)
+      .map((l) => {
+        const [name, sizeStr, mtimeStr] = l.split('\t');
+        return {
+          name,
+          size: Number(sizeStr),
+          modifiedAt: new Date(Number(parseFloat(mtimeStr)) * 1000).toISOString(),
+        };
+      })
+      .sort((a, b) => new Date(b.modifiedAt).getTime() - new Date(a.modifiedAt).getTime());
+
+    return files;
+  }
+
+  async tailFile(userId: number, targetId: number, label: string, filename: string, lines: number) {
+    if (!isSafeFilename(filename)) {
+      throw new BadRequestException('Invalid filename');
+    }
+    const folder = await this.getFolderOrThrow(targetId, label);
+    const conn = await this.connectionParams(userId, targetId);
+
+    const fullPath = `${folder.folderPath.replace(/\/+$/, '')}/${filename}`;
+
+    const result = await this.sshExecService.exec({
+      host: conn.host,
+      port: conn.port,
+      username: conn.username,
+      privateKey: conn.privateKey,
+      command: `${conn.sudoPrefix}tail -n ${Number(lines)} ${shQuote(fullPath)}`,
+      sudoPassword: conn.sudoPassword,
+    });
+
+    if (result.code !== 0) {
+      const message = result.stderr.trim() || result.stdout.trim() || `exit code ${result.code}`;
+      throw new BadRequestException(`Failed to read log file: ${message.slice(0, 2000)}`);
+    }
+
+    return { filename, content: result.stdout };
+  }
+}

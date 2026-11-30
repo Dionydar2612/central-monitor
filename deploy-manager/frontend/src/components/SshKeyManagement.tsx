@@ -1,0 +1,217 @@
+import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
+import { fetchTargets } from '../api/targets';
+import type { Target } from '../api/targets';
+import { deleteOwnKeyForTarget, listOwnKeys, submitOwnKeyForTarget } from '../api/sshKeys';
+import type { OwnSshKeySummary, SudoMode } from '../api/sshKeys';
+
+export default function SshKeyManagement() {
+  const [targets, setTargets] = useState<Target[]>([]);
+  const [keys, setKeys] = useState<OwnSshKeySummary[]>([]);
+  const [selectedTargetId, setSelectedTargetId] = useState<number | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [privateKey, setPrivateKey] = useState('');
+  const [passphrase, setPassphrase] = useState('');
+  const [sudoMode, setSudoMode] = useState<SudoMode>('none');
+  const [sudoPassword, setSudoPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  function load() {
+    setLoading(true);
+    setError(null);
+    Promise.all([fetchTargets(), listOwnKeys()])
+      .then(([t, k]) => {
+        setTargets(t);
+        setKeys(k);
+        setSelectedTargetId((prev) => prev ?? (t.length > 0 ? t[0].id : null));
+      })
+      .catch((err) => setError(err.message))
+      .finally(() => setLoading(false));
+  }
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const keyForSelected = keys.find((k) => k.targetId === selectedTargetId);
+
+  useEffect(() => {
+    setSudoMode(keyForSelected ? keyForSelected.sudoMode : 'none');
+    setSudoPassword('');
+    setPrivateKey('');
+    setPassphrase('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedTargetId]);
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (selectedTargetId == null) return;
+    setError(null);
+    setSubmitting(true);
+    try {
+      await submitOwnKeyForTarget(
+        selectedTargetId,
+        privateKey,
+        passphrase || undefined,
+        sudoMode,
+        sudoMode === 'password' ? sudoPassword || undefined : undefined,
+      );
+      setPrivateKey('');
+      setPassphrase('');
+      setSudoPassword('');
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to save key');
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDelete() {
+    if (selectedTargetId == null) return;
+    if (!confirm('Remove SSH key for this target?')) return;
+    try {
+      await deleteOwnKeyForTarget(selectedTargetId);
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to delete key');
+    }
+  }
+
+  return (
+    <div style={{ maxWidth: 800, margin: '40px auto', fontFamily: 'sans-serif' }}>
+      <h2>My SSH Keys (แยกตาม target)</h2>
+      <p style={{ color: '#666', fontSize: 14 }}>
+        ต้องมี private key แยกต่างหากสำหรับแต่ละ target ที่ต้องการสั่ง operation รวมถึงตั้งค่าว่าต้องใช้
+        sudo หรือไม่เมื่อรันคำสั่งด้วย user นี้บนเครื่องนั้น ระบบเก็บ private key/sudo password แบบเข้ารหัส
+        และจะไม่แสดงค่ากลับมาให้ดูอีกหลังบันทึกแล้ว
+      </p>
+
+      {error && <p style={{ color: 'red' }}>{error}</p>}
+
+      {loading ? (
+        <p>Loading...</p>
+      ) : (
+        <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 20 }}>
+          <thead>
+            <tr style={{ textAlign: 'left', borderBottom: '1px solid #ccc' }}>
+              <th style={{ padding: 8 }}></th>
+              <th style={{ padding: 8 }}>Target</th>
+              <th style={{ padding: 8 }}>Host</th>
+              <th style={{ padding: 8 }}>Key Status</th>
+              <th style={{ padding: 8 }}>Sudo</th>
+            </tr>
+          </thead>
+          <tbody>
+            {targets.map((t) => {
+              const key = keys.find((k) => k.targetId === t.id);
+              return (
+                <tr
+                  key={t.id}
+                  onClick={() => setSelectedTargetId(t.id)}
+                  style={{
+                    borderBottom: '1px solid #eee',
+                    cursor: 'pointer',
+                    background: selectedTargetId === t.id ? '#eef' : undefined,
+                  }}
+                >
+                  <td style={{ padding: 8 }}>
+                    <input type="radio" checked={selectedTargetId === t.id} readOnly />
+                  </td>
+                  <td style={{ padding: 8 }}>{t.name}</td>
+                  <td style={{ padding: 8 }}>{t.host}</td>
+                  <td style={{ padding: 8 }}>
+                    {key ? (
+                      <span style={{ color: 'green' }}>ตั้งค่าแล้ว ({key.fingerprint})</span>
+                    ) : (
+                      <span style={{ color: '#b45309' }}>ยังไม่มี</span>
+                    )}
+                  </td>
+                  <td style={{ padding: 8 }}>{key ? key.sudoMode : '-'}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+
+      {selectedTargetId != null && (
+        <div style={{ borderTop: '1px solid #ddd', paddingTop: 16 }}>
+          <h3>
+            Key สำหรับ: {targets.find((t) => t.id === selectedTargetId)?.name ?? selectedTargetId}
+          </h3>
+
+          {keyForSelected && (
+            <div style={{ background: '#f5f5f5', padding: 16, borderRadius: 6, marginBottom: 16 }}>
+              <p>
+                <strong>Fingerprint:</strong> {keyForSelected.fingerprint}
+              </p>
+              <p style={{ wordBreak: 'break-all' }}>
+                <strong>Public key:</strong> {keyForSelected.publicKey}
+              </p>
+              <p>
+                <strong>Sudo:</strong> {keyForSelected.sudoMode}
+              </p>
+              <button onClick={handleDelete}>Remove key for this target</button>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit}>
+            <div style={{ marginBottom: 12 }}>
+              <label style={{ display: 'block', marginBottom: 4 }}>
+                Private Key ({keyForSelected ? 'แทนที่ key เดิม' : 'วางของคุณที่นี่'})
+              </label>
+              <textarea
+                value={privateKey}
+                onChange={(e) => setPrivateKey(e.target.value)}
+                required
+                rows={10}
+                placeholder={'-----BEGIN OPENSSH PRIVATE KEY-----\n...\n-----END OPENSSH PRIVATE KEY-----'}
+                style={{ width: '100%', fontFamily: 'monospace', fontSize: 12, boxSizing: 'border-box' }}
+              />
+            </div>
+            <div style={{ marginBottom: 12 }}>
+              <label style={{ display: 'block', marginBottom: 4 }}>Passphrase (ถ้ามี)</label>
+              <input
+                type="password"
+                value={passphrase}
+                onChange={(e) => setPassphrase(e.target.value)}
+                style={{ width: '100%', padding: 6, boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <div style={{ marginBottom: 12 }}>
+              <label style={{ display: 'block', marginBottom: 4 }}>Sudo</label>
+              <select value={sudoMode} onChange={(e) => setSudoMode(e.target.value as SudoMode)}>
+                <option value="none">ไม่ใช้ sudo</option>
+                <option value="nopasswd">sudo แบบไม่ต้องใส่รหัส</option>
+                <option value="password">sudo แบบต้องใส่รหัส</option>
+              </select>
+            </div>
+
+            {sudoMode === 'password' && (
+              <div style={{ marginBottom: 12 }}>
+                <label style={{ display: 'block', marginBottom: 4 }}>
+                  Sudo Password{' '}
+                  {keyForSelected?.sudoMode === 'password' ? '(เว้นว่างถ้าไม่เปลี่ยน)' : ''}
+                </label>
+                <input
+                  type="password"
+                  value={sudoPassword}
+                  onChange={(e) => setSudoPassword(e.target.value)}
+                  style={{ width: '100%', padding: 6, boxSizing: 'border-box' }}
+                />
+              </div>
+            )}
+
+            <button type="submit" disabled={submitting}>
+              {submitting ? 'Saving...' : keyForSelected ? 'Replace Key' : 'Save Key'}
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}

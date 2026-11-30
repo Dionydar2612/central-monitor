@@ -1,3 +1,12 @@
+# เพิ่มเติม (30 พ.ย. 2026): Intellex Deploy Manager อยู่ใน Central Monitor (พอร์ต 8091)
+- โค้ดอยู่ที่ `deploy-manager/` · container `central-deploy-backend` + `central-deploy-frontend` (profile `deploy-manager` ปิดไว้เป็นค่าเริ่มต้น)
+- Settings: การ์ด **Deploy Manager ↗** ข้าง Apps & Web / Network & Security / NTP (เห็นเมื่อเปิด profile) เปิดแท็บใหม่ที่พอร์ต 8091
+  -> หน้า login ของ Deploy Manager เอง (บัญชีแยกจาก Central Monitor)
+- install.sh สร้าง `DEPLOY_SESSION_SECRET` / `DEPLOY_SSH_KEY_SECRET` ให้ · ข้อมูลอยู่ใน volume `central-monitor_deploy-data`
+- วิธีเปิดใช้และข้อควรระวังเรื่อง build ดู docs/DEPLOY-MANAGER-TH.md
+
+---
+
 # เพิ่มเติม (26 พ.ย. 2026): Windows WinRM แบบไม่สร้าง user - ใช้บัญชีที่มีอยู่แล้ว
 - Settings > การเชื่อมต่อ: "บัญชีที่ central ใช้อ่านข้อมูล" = สร้าง cm-monitor (แนะนำ) / ใช้บัญชีที่มีอยู่แล้ว (local หรือ DOMAIN\name + รหัสผ่าน)
 - setup: `Account=` ใน cm-monitor-config.txt -> ไม่สร้าง user, ไม่เปลี่ยนรหัส, ไม่ปิด logon · ให้สิทธิ์อ่านเท่าที่จำเป็น + JEA endpoint เดิม

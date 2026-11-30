@@ -76,6 +76,16 @@ class Backend(unittest.TestCase):
         os.environ["CENTRAL_AGENT_TOKEN"] = "t0ken-for-agents-123456"
         try:
             info = c.get("/api/agent-info").json
+            # การ์ด Deploy Manager: แสดงเฉพาะเมื่อเปิด profile deploy-manager
+            old = {k: os.environ.get(k) for k in ("COMPOSE_PROFILES", "DEPLOY_MANAGER_PORT")}
+            os.environ["COMPOSE_PROFILES"] = "puller"
+            self.assertFalse(c.get("/api/links").json["deploy_manager"]["enabled"])
+            os.environ["COMPOSE_PROFILES"], os.environ["DEPLOY_MANAGER_PORT"] = "puller, deploy-manager", "8099"
+            dm = c.get("/api/links").json["deploy_manager"]
+            self.assertEqual((dm["enabled"], dm["port"]), (True, 8099))
+            for k, v in old.items():
+                if v is None: os.environ.pop(k, None)
+                else: os.environ[k] = v
             self.assertEqual((info["token"], info["ca"], sorted(info["bins"])), (True, True, ["windows_exporter"]))
             self.assertNotIn("t0ken", json.dumps(info))
             r = c.get("/api/targets/ag-01/agent-package.zip?central=172.27.2.22")

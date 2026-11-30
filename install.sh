@@ -166,6 +166,13 @@ if ! grep -q '^CENTRAL_AGENT_TOKEN=.\+' docker/.env; then
   echo "CENTRAL_AGENT_TOKEN=$(od -An -tx1 -N24 /dev/urandom | tr -d ' \n')" >> docker/.env
   echo "สร้าง CENTRAL_AGENT_TOKEN ใน docker/.env (cm-agent ใช้ส่งข้อมูลเข้า :4318)"
 fi
+# --- Intellex Deploy Manager: secret ของ login / SSH key (สร้างครั้งเดียว ใช้เมื่อเปิด profile deploy-manager) ---
+for v in DEPLOY_SESSION_SECRET DEPLOY_SSH_KEY_SECRET; do
+  if ! grep -q "^$v=.\+" docker/.env; then
+    sed -i "/^$v=/d" docker/.env
+    echo "$v=$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')" >> docker/.env
+  fi
+done
 if [ ! -f keys/agent-tls/cert.pem ] || [ ! -f keys/agent-tls/key.pem ]; then
   run_o bash scripts/make-cert.sh agent >/dev/null && echo "สร้างใบรับรอง keys/agent-tls/ (cm-agent ใช้ตรวจ central)"
 fi

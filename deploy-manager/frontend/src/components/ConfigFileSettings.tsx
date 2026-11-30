@@ -1,0 +1,191 @@
+import { useEffect, useState } from 'react';
+import { apiFetch } from '../api/client';
+import {
+  addConfigFile,
+  listServiceConfigsForTarget,
+  removeConfigFile,
+  type ServiceConfigData,
+} from '../api/serviceConfigs';
+
+interface Target {
+  id: number;
+  name: string;
+  host: string;
+}
+
+function ConfigFileSettings() {
+  const [targets, setTargets] = useState<Target[]>([]);
+  const [targetId, setTargetId] = useState<number | null>(null);
+  const [configs, setConfigs] = useState<ServiceConfigData[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+
+  const [newServiceName, setNewServiceName] = useState('');
+  const [newLabel, setNewLabel] = useState('');
+  const [newFilePath, setNewFilePath] = useState('');
+
+  useEffect(() => {
+    apiFetch('/targets').then((data: Target[]) => {
+      setTargets(data);
+      if (data.length > 0) setTargetId(data[0].id);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (targetId !== null) refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [targetId]);
+
+  async function refresh() {
+    if (targetId === null) return;
+    setLoading(true);
+    setError('');
+    try {
+      const data = await listServiceConfigsForTarget(targetId);
+      setConfigs(data);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleAddFile(serviceName: string, label: string, filePath: string) {
+    if (targetId === null || !serviceName || !label || !filePath) return;
+    setError('');
+    try {
+      await addConfigFile(targetId, serviceName, label, filePath);
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  async function handleRemoveFile(serviceName: string, label: string) {
+    if (targetId === null) return;
+    if (!window.confirm(`ลบ "${label}" ออกจากรายการที่แก้ไขได้ของ "${serviceName}"?`)) return;
+    setError('');
+    try {
+      await removeConfigFile(targetId, serviceName, label);
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  return (
+    <div style={{ maxWidth: 900, margin: '32px auto', padding: '0 16px' }}>
+      <h2>Config Files (admin)</h2>
+
+      <div style={{ display: 'flex', gap: 12, marginBottom: 20, alignItems: 'center' }}>
+        <select value={targetId ?? ''} onChange={(e) => setTargetId(Number(e.target.value))}>
+          {targets.map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.name} ({t.host})
+            </option>
+          ))}
+        </select>
+        <button onClick={refresh} disabled={loading}>
+          {loading ? 'กำลังโหลด...' : 'รีเฟรช'}
+        </button>
+      </div>
+
+      {error && <div style={{ color: 'crimson', marginBottom: 12 }}>{error}</div>}
+
+      {configs.map((config) => (
+        <div key={config.id} style={{ border: '1px solid #ddd', borderRadius: 6, padding: 16, marginBottom: 16 }}>
+          <strong>{config.serviceName}</strong>
+          <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 8 }}>
+            <thead>
+              <tr style={{ textAlign: 'left', borderBottom: '1px solid #eee' }}>
+                <th style={{ padding: 6 }}>Label (tab)</th>
+                <th style={{ padding: 6 }}>File path</th>
+                <th style={{ padding: 6 }}></th>
+              </tr>
+            </thead>
+            <tbody>
+              {config.files.map((f) => (
+                <tr key={f.label} style={{ borderBottom: '1px solid #f5f5f5' }}>
+                  <td style={{ padding: 6 }}>{f.label}</td>
+                  <td style={{ padding: 6, fontFamily: 'monospace', fontSize: 13 }}>{f.filePath}</td>
+                  <td style={{ padding: 6 }}>
+                    <button onClick={() => handleRemoveFile(config.serviceName, f.label)}>ลบ</button>
+                  </td>
+                </tr>
+              ))}
+              {config.files.length === 0 && (
+                <tr>
+                  <td colSpan={3} style={{ padding: 6, color: '#666' }}>
+                    ยังไม่มีไฟล์
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          <AddFileRow serviceName={config.serviceName} onAdd={handleAddFile} />
+        </div>
+      ))}
+
+      <div style={{ border: '1px dashed #bbb', borderRadius: 6, padding: 16 }}>
+        <strong>เพิ่ม service ใหม่</strong>
+        <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+          <input
+            placeholder="ชื่อ service (เช่น tqinsight_web_be)"
+            value={newServiceName}
+            onChange={(e) => setNewServiceName(e.target.value)}
+          />
+          <input placeholder="Label (เช่น .env)" value={newLabel} onChange={(e) => setNewLabel(e.target.value)} />
+          <input
+            placeholder="File path เต็ม (เช่น /opt/app/tqinsight_web_be/.env)"
+            style={{ minWidth: 280 }}
+            value={newFilePath}
+            onChange={(e) => setNewFilePath(e.target.value)}
+          />
+          <button
+            onClick={async () => {
+              await handleAddFile(newServiceName, newLabel, newFilePath);
+              setNewServiceName('');
+              setNewLabel('');
+              setNewFilePath('');
+            }}
+          >
+            เพิ่ม
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AddFileRow({
+  serviceName,
+  onAdd,
+}: {
+  serviceName: string;
+  onAdd: (serviceName: string, label: string, filePath: string) => void;
+}) {
+  const [label, setLabel] = useState('');
+  const [filePath, setFilePath] = useState('');
+  return (
+    <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+      <input placeholder="Label (เช่น .env)" value={label} onChange={(e) => setLabel(e.target.value)} />
+      <input
+        placeholder="File path เต็ม"
+        style={{ minWidth: 280 }}
+        value={filePath}
+        onChange={(e) => setFilePath(e.target.value)}
+      />
+      <button
+        onClick={() => {
+          onAdd(serviceName, label, filePath);
+          setLabel('');
+          setFilePath('');
+        }}
+      >
+        + เพิ่มไฟล์
+      </button>
+    </div>
+  );
+}
+
+export default ConfigFileSettings;
