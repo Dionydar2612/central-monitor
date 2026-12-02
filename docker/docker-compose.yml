@@ -226,6 +226,8 @@ services:
     volumes:
       - deploy-data:/data
       - ../keys/central_ed25519:/run/central-key/central_ed25519:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # เครื่อง central เอง (WSL) เป็น Host ได้ด้วยชื่อ host.docker.internal
     restart: unless-stopped
     logging: *default-logging
 
