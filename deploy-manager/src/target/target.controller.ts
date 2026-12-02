@@ -14,6 +14,12 @@ export class TargetController {
   }
 
   @Roles('ADMIN')
+  @Get('central')
+  centralHosts() {
+    return this.targetService.centralHosts();
+  }
+
+  @Roles('ADMIN')
   @Post()
   create(@Body() dto: CreateTargetDto) {
     return this.targetService.create(dto);

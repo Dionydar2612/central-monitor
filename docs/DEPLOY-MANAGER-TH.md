@@ -20,6 +20,16 @@
 3. `cm-update --rebuild`
 4. เปิด Settings -> การ์ด Deploy Manager -> login ครั้งแรก `admin@intellex.local` / `ChangeMe123!` แล้วเปลี่ยนรหัสทันที
 
+## Hosts: นำเข้าจาก Central Monitor
+
+หน้า Hosts (admin) มีปุ่ม **นำเข้าจาก Central Monitor** แสดงเครื่อง Linux (SSH) ทั้งหมดใน Central พร้อมชื่อ / IP / port / SSH user
+ติ๊กเลือกแล้วกดนำเข้า (เครื่องที่มีแล้ว ชื่อหรือ IP+port ซ้ำ จะข้ามให้) จากนั้นตั้ง Compose file path ต่อเอง
+
+- นำเข้าแค่ข้อมูลเครื่อง ไม่ได้ใช้ SSH key ของ Central · แต่ละคนยังต้องใส่ key ของตัวเองใน My SSH Key
+- SSH user ที่ได้มาเป็นบัญชีที่ Central ใช้เก็บ log ถ้า deploy ใช้บัญชีอื่น ให้ลบแล้วเพิ่มใหม่ หรือแก้ใน Central ก่อนนำเข้า
+- Windows / cm-agent ไม่มี SSH จึงไม่แสดง
+- เชื่อมกันด้วย `DEPLOY_CENTRAL_TOKEN` ใน docker/.env (install.sh สร้างให้) ผ่าน network ภายในของ docker
+
 ## ค่าเพิ่มเติมใน docker/.env
 
 - `DEPLOY_MANAGER_PORT` (ค่าเริ่มต้น 8091)

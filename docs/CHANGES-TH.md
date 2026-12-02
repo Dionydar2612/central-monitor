@@ -1,3 +1,10 @@
+# เพิ่มเติม (2 ธ.ค. 2026): Deploy Manager นำเข้า Hosts จาก Central Monitor
+- หน้า Hosts (admin): ปุ่ม "นำเข้าจาก Central Monitor" เลือกเครื่อง Linux (SSH) ของ Central มาเป็น Host ได้ (ชื่อ / IP / port / SSH user)
+- central-api: `GET /api/internal/ssh-hosts` ใช้ token `DEPLOY_CENTRAL_TOKEN` (install.sh สุ่มให้) ไม่ส่ง key / รหัสผ่าน
+- รายละเอียด docs/DEPLOY-MANAGER-TH.md
+
+---
+
 # เพิ่มเติม (30 พ.ย. 2026): Intellex Deploy Manager อยู่ใน Central Monitor (พอร์ต 8091)
 - โค้ดอยู่ที่ `deploy-manager/` · container `central-deploy-backend` + `central-deploy-frontend` (profile `deploy-manager` · install.sh / cm-update เปิดให้อัตโนมัติ ปิดได้ด้วย `DEPLOY_MANAGER_ENABLED=0`)
 - Settings: การ์ด **Deploy Manager ↗** ข้าง Apps & Web / Network & Security / NTP (เห็นเมื่อเปิด profile) เปิดแท็บใหม่ที่พอร์ต 8091

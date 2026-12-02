@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { createTarget, deleteTarget, fetchTargets, updateTarget } from '../api/targets';
-import type { Target } from '../api/targets';
+import { createTarget, deleteTarget, fetchCentralHosts, fetchTargets, updateTarget } from '../api/targets';
+import type { CentralHost, Target } from '../api/targets';
 
 interface HostManagementProps {
   isAdmin: boolean;
@@ -21,6 +21,53 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editComposePath, setEditComposePath] = useState('');
   const [savingCompose, setSavingCompose] = useState(false);
+
+  // นำเข้าจาก Central Monitor
+  const [central, setCentral] = useState<CentralHost[] | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [importing, setImporting] = useState(false);
+  const [importMsg, setImportMsg] = useState<string | null>(null);
+
+  async function openImport() {
+    setError(null);
+    setImportMsg(null);
+    try {
+      const rows = await fetchCentralHosts();
+      setCentral(rows);
+      setPicked(new Set(rows.filter((r) => !r.exists).map((r) => r.name)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'อ่านรายชื่อจาก Central Monitor ไม่ได้');
+    }
+  }
+
+  function togglePick(name: string) {
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(name)) n.delete(name);
+      else n.add(name);
+      return n;
+    });
+  }
+
+  async function doImport() {
+    if (!central) return;
+    setImporting(true);
+    setError(null);
+    const fails: string[] = [];
+    let ok = 0;
+    for (const r of central.filter((x) => !x.exists && picked.has(x.name))) {
+      try {
+        await createTarget({ name: r.name, host: r.host, port: r.port, sshUsername: r.user || 'root' });
+        ok++;
+      } catch (err) {
+        fails.push(`${r.name}: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+    setImporting(false);
+    setCentral(null);
+    setImportMsg(`นำเข้าแล้ว ${ok} เครื่อง` + (fails.length ? ` · ไม่สำเร็จ ${fails.join(', ')}` : ''));
+    load();
+  }
 
   function load() {
     setLoading(true);
@@ -91,8 +138,69 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
 
   return (
     <div className="card dm-view">
-      <h2>Host Management</h2>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <h2>Host Management</h2>
+        {isAdmin && central === null && (
+          <button onClick={openImport}>นำเข้าจาก Central Monitor</button>
+        )}
+      </div>
       {error && <p style={{ color: '#e5484d' }}>{error}</p>}
+      {importMsg && <p style={{ color: '#0a9a60' }}>{importMsg}</p>}
+      {isAdmin && central !== null && (
+        <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 14, marginBottom: 20, background: 'var(--chip)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+            <b>เครื่อง Linux ใน Central Monitor</b>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button
+                type="submit"
+                onClick={doImport}
+                disabled={importing || !central.some((x) => !x.exists && picked.has(x.name))}
+              >
+                {importing ? 'กำลังนำเข้า...' : `นำเข้า ${central.filter((x) => !x.exists && picked.has(x.name)).length} เครื่อง`}
+              </button>
+              <button onClick={() => setCentral(null)}>ยกเลิก</button>
+            </div>
+          </div>
+          {central.length === 0 ? (
+            <p style={{ color: 'var(--mut)' }}>ไม่มีเครื่อง Linux (SSH) ใน Central Monitor</p>
+          ) : (
+            <table>
+              <thead>
+                <tr>
+                  <th></th>
+                  <th>Name</th>
+                  <th>Host</th>
+                  <th>Port</th>
+                  <th>SSH User</th>
+                  <th>Group</th>
+                </tr>
+              </thead>
+              <tbody>
+                {central.map((r) => (
+                  <tr key={r.name} style={r.exists ? { color: 'var(--mut)' } : undefined}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        disabled={r.exists}
+                        checked={!r.exists && picked.has(r.name)}
+                        onChange={() => togglePick(r.name)}
+                      />
+                    </td>
+                    <td>
+                      {r.name}
+                      {r.exists && <span className="role">มีแล้ว</span>}
+                    </td>
+                    <td>{r.host}</td>
+                    <td>{r.port}</td>
+                    <td>{r.user}</td>
+                    <td>{r.group}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
       {isAdmin && (
         <form
           onSubmit={handleSubmit}

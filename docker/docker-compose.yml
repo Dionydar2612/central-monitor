@@ -216,6 +216,9 @@ services:
       FRONTEND_ORIGIN: ${DEPLOY_MANAGER_ORIGIN:-http://localhost:8091}
       LOGIN_MAX_ATTEMPTS: "5"
       LOGIN_LOCKOUT_MINUTES: "15"
+      # หน้า Hosts > นำเข้าจาก Central Monitor: อ่านรายชื่อเครื่อง SSH จาก central-api (token ใน docker/.env)
+      CENTRAL_API_URL: http://central-api:8000
+      CENTRAL_API_TOKEN: ${DEPLOY_CENTRAL_TOKEN:-}
       TZ: Asia/Bangkok
     volumes:
       - deploy-data:/data

@@ -86,6 +86,19 @@ class Backend(unittest.TestCase):
             for k, v in old.items():
                 if v is None: os.environ.pop(k, None)
                 else: os.environ[k] = v
+            # Deploy Manager อ่านรายชื่อเครื่อง SSH ด้วย token (ไม่ต้อง login) · Windows / agent ไม่อยู่ในรายการ
+            anon = c.application.test_client()
+            os.environ.pop("DEPLOY_CENTRAL_TOKEN", None)
+            self.assertEqual(anon.get("/api/internal/ssh-hosts", headers={"X-Central-Token": ""}).status_code, 403)
+            os.environ["DEPLOY_CENTRAL_TOKEN"] = "dm-token-123"
+            try:
+                self.assertEqual(anon.get("/api/internal/ssh-hosts", headers={"X-Central-Token": "bad"}).status_code, 403)
+                rows = anon.get("/api/internal/ssh-hosts", headers={"X-Central-Token": "dm-token-123"}).json
+                self.assertNotIn("ag-01", [r["name"] for r in rows])
+                for r in rows:
+                    self.assertEqual(set(r), {"name", "host", "port", "user", "group"})
+            finally:
+                os.environ.pop("DEPLOY_CENTRAL_TOKEN", None)
             self.assertEqual((info["token"], info["ca"], sorted(info["bins"])), (True, True, ["windows_exporter"]))
             self.assertNotIn("t0ken", json.dumps(info))
             r = c.get("/api/targets/ag-01/agent-package.zip?central=172.27.2.22")

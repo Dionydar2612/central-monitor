@@ -151,6 +151,9 @@ def require_authentication():
     if request.path in ("/health", "/login", "/api/login"):
         return None
 
+    if request.path == "/api/internal/ssh-hosts":
+        return None                                # ตรวจ token ของ Deploy Manager ในตัว endpoint เอง
+
     if request.path.startswith("/static/"):
         return None
 
@@ -1469,6 +1472,25 @@ def targets_windows_setup():
     from flask import Response
     return Response(blob, mimetype="application/zip",
                     headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+
+
+@app.get("/api/internal/ssh-hosts")
+def internal_ssh_hosts():
+    """รายชื่อเครื่อง Linux (SSH) ให้ Deploy Manager นำเข้าเป็น Hosts
+    ใช้ header X-Central-Token = DEPLOY_CENTRAL_TOKEN (ไม่ตั้ง token = ปิด) · ไม่ส่ง key / รหัสผ่านใด ๆ"""
+    import hmac
+    want = os.environ.get("DEPLOY_CENTRAL_TOKEN", "")
+    got = request.headers.get("X-Central-Token", "")
+    if not want or not hmac.compare_digest(want.encode(), got.encode()):
+        return jsonify({"error": "forbidden"}), 403
+    out = []
+    for t in targets_service.list_targets():
+        if t.get("type") != "ssh" or not t.get("host"):
+            continue
+        ssh = t.get("ssh") or {}
+        out.append({"name": t.get("name"), "host": t.get("host"), "port": int(ssh.get("port") or 22),
+                    "user": ssh.get("user") or "", "group": t.get("group") or ""})
+    return jsonify(out)
 
 
 @app.get("/api/links")

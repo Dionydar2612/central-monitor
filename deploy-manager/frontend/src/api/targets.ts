@@ -43,6 +43,19 @@ export function updateTarget(
   });
 }
 
+export interface CentralHost {
+  name: string;
+  host: string;
+  port: number;
+  user: string;
+  group: string;
+  exists: boolean;
+}
+
+export function fetchCentralHosts(): Promise<CentralHost[]> {
+  return apiFetch('/targets/central');
+}
+
 export function deleteTarget(id: number): Promise<void> {
   return apiFetch(`/targets/${id}`, { method: 'DELETE' });
 }
