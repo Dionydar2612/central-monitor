@@ -219,9 +219,13 @@ services:
       # หน้า Hosts > นำเข้าจาก Central Monitor: อ่านรายชื่อเครื่อง SSH จาก central-api (token ใน docker/.env)
       CENTRAL_API_URL: http://central-api:8000
       CENTRAL_API_TOKEN: ${DEPLOY_CENTRAL_TOKEN:-}
+      # ผู้ใช้ที่ยังไม่ได้ใส่ key ของตัวเอง -> ใช้ SSH key ของ Central (ปิด: DEPLOY_USE_CENTRAL_KEY=0)
+      CENTRAL_SSH_KEY: /run/central-key/central_ed25519
+      DEPLOY_USE_CENTRAL_KEY: ${DEPLOY_USE_CENTRAL_KEY:-1}
       TZ: Asia/Bangkok
     volumes:
       - deploy-data:/data
+      - ../keys/central_ed25519:/run/central-key/central_ed25519:ro
     restart: unless-stopped
     logging: *default-logging
 

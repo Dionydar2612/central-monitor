@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { fetchTargets } from '../api/targets';
 import type { Target } from '../api/targets';
-import { deleteOwnKeyForTarget, listOwnKeys, submitOwnKeyForTarget } from '../api/sshKeys';
+import { deleteOwnKeyForTarget, getCentralKeyInfo, listOwnKeys, submitOwnKeyForTarget } from '../api/sshKeys';
 import type { OwnSshKeySummary, SudoMode } from '../api/sshKeys';
 
 export default function SshKeyManagement() {
@@ -17,6 +17,7 @@ export default function SshKeyManagement() {
   const [sudoMode, setSudoMode] = useState<SudoMode>('none');
   const [sudoPassword, setSudoPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [centralKey, setCentralKey] = useState<{ enabled: boolean; fingerprint?: string }>({ enabled: false });
 
   function load() {
     setLoading(true);
@@ -33,6 +34,7 @@ export default function SshKeyManagement() {
 
   useEffect(() => {
     load();
+    getCentralKeyInfo().then(setCentralKey).catch(() => undefined);
   }, []);
 
   const keyForSelected = keys.find((k) => k.targetId === selectedTargetId);
@@ -125,6 +127,8 @@ export default function SshKeyManagement() {
                   <td style={{ padding: 8 }}>
                     {key ? (
                       <span style={{ color: '#0a9a60' }}>ตั้งค่าแล้ว ({key.fingerprint})</span>
+                    ) : centralKey.enabled ? (
+                      <span style={{ color: 'var(--blue)' }}>ใช้ key ของ Central Monitor</span>
                     ) : (
                       <span style={{ color: '#c27c00' }}>ยังไม่มี</span>
                     )}

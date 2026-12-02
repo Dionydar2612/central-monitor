@@ -25,7 +25,10 @@
 หน้า Hosts (admin) มีปุ่ม **นำเข้าจาก Central Monitor** แสดงเครื่อง Linux (SSH) ทั้งหมดใน Central พร้อมชื่อ / IP / port / SSH user
 ติ๊กเลือกแล้วกดนำเข้า (เครื่องที่มีแล้ว ชื่อหรือ IP+port ซ้ำ จะข้ามให้) จากนั้นตั้ง Compose file path ต่อเอง
 
-- นำเข้าแค่ข้อมูลเครื่อง ไม่ได้ใช้ SSH key ของ Central · แต่ละคนยังต้องใส่ key ของตัวเองใน My SSH Key
+- SSH key: ใช้ key ของ Central (`keys/central_ed25519`) ให้อัตโนมัติ เครื่องที่ Central ดึง log ได้อยู่แล้วจึงใช้ได้ทันที
+  หน้า My SSH Key ขึ้น "ใช้ key ของ Central Monitor" · ใครใส่ key ของตัวเองไว้ จะใช้ key นั้นแทน
+  ข้อควรรู้: ทุกคนที่ไม่มี key ของตัวเองจะสั่งงานด้วยบัญชีเดียวกับ Central (ไม่ใช้ sudo) · บัญชีนั้นต้องอยู่กลุ่ม docker
+  ถึงจะดู / สั่ง container ได้ และต้องมีสิทธิ์อ่าน-เขียนไฟล์ compose / config · ปิดได้ด้วย `DEPLOY_USE_CENTRAL_KEY=0`
 - SSH user ที่ได้มาเป็นบัญชีที่ Central ใช้เก็บ log ถ้า deploy ใช้บัญชีอื่น ให้ลบแล้วเพิ่มใหม่ หรือแก้ใน Central ก่อนนำเข้า
 - Windows / cm-agent ไม่มี SSH จึงไม่แสดง
 - เชื่อมกันด้วย `DEPLOY_CENTRAL_TOKEN` ใน docker/.env (install.sh สร้างให้) ผ่าน network ภายในของ docker

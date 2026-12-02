@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import * as crypto from 'crypto';
+import * as fs from 'fs';
 import * as sshpk from 'sshpk';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -134,12 +135,38 @@ export class SshKeyService {
     });
   }
 
+  // SSH key ของ Central Monitor (mount อ่านอย่างเดียว) ใช้แทนเมื่อผู้ใช้ยังไม่ได้ใส่ key ของตัวเองสำหรับเครื่องนั้น
+  // ปิดได้ด้วย DEPLOY_USE_CENTRAL_KEY=0 ใน docker/.env
+  private centralKeyPath(): string | null {
+    if ((process.env.DEPLOY_USE_CENTRAL_KEY ?? '1').trim() === '0') return null;
+    const p = process.env.CENTRAL_SSH_KEY;
+    try {
+      return p && fs.statSync(p).isFile() && fs.statSync(p).size > 0 ? p : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // สำหรับหน้า My SSH Key: เปิดใช้อยู่ไหม + fingerprint (ไม่ส่ง key ออกไป)
+  centralKeyInfo(): { enabled: boolean; fingerprint?: string } {
+    const p = this.centralKeyPath();
+    if (!p) return { enabled: false };
+    try {
+      const k = sshpk.parsePrivateKey(fs.readFileSync(p, 'utf8'), 'auto');
+      return { enabled: true, fingerprint: k.fingerprint('sha256').toString() };
+    } catch {
+      return { enabled: false };
+    }
+  }
+
   // Internal use only (terminal/build/compose exec services) — never exposed via a controller
   async getDecryptedPrivateKeyForUserAndTarget(userId: number, targetId: number): Promise<string> {
     const record = await this.prisma.sshKey.findUnique({
       where: { userId_targetId: { userId, targetId } },
     });
     if (!record) {
+      const central = this.centralKeyPath();
+      if (central) return fs.readFileSync(central, 'utf8');
       throw new BadRequestException('No SSH key registered for this user on this target');
     }
     return decrypt(record.encryptedPrivateKey);

@@ -8,6 +8,11 @@ import { SshKeyService } from './ssh-key.service';
 export class SshKeyController {
   constructor(private sshKeyService: SshKeyService) {}
 
+  @Get('central')
+  centralKey() {
+    return this.sshKeyService.centralKeyInfo();
+  }
+
   @Get('me')
   listOwnKeys(@CurrentUser() user: any) {
     return this.sshKeyService.listOwnKeys(user.sub);

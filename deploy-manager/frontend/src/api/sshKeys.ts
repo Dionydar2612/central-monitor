@@ -11,6 +11,10 @@ export interface OwnSshKeySummary {
   updatedAt: string;
 }
 
+export function getCentralKeyInfo(): Promise<{ enabled: boolean; fingerprint?: string }> {
+  return apiFetch('/ssh-keys/central');
+}
+
 export function listOwnKeys(): Promise<OwnSshKeySummary[]> {
   return apiFetch('/ssh-keys/me');
 }
