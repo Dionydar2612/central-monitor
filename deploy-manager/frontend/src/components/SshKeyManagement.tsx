@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { fetchTargets } from '../api/targets';
+import { fetchTargets, pickTarget, rememberTarget } from '../api/targets';
 import type { Target } from '../api/targets';
 import { deleteOwnKeyForTarget, getCentralKeyInfo, listOwnKeys, submitOwnKeyForTarget } from '../api/sshKeys';
 import type { OwnSshKeySummary, SudoMode } from '../api/sshKeys';
@@ -26,7 +26,7 @@ export default function SshKeyManagement() {
       .then(([t, k]) => {
         setTargets(t);
         setKeys(k);
-        setSelectedTargetId((prev) => prev ?? (t.length > 0 ? t[0].id : null));
+        setSelectedTargetId((prev) => prev ?? (t.length > 0 ? pickTarget(t) : null));
       })
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
@@ -112,7 +112,7 @@ export default function SshKeyManagement() {
               return (
                 <tr
                   key={t.id}
-                  onClick={() => setSelectedTargetId(t.id)}
+                  onClick={() => setSelectedTargetId(rememberTarget(t.id))}
                   style={{
                     borderBottom: '1px solid var(--line)',
                     cursor: 'pointer',

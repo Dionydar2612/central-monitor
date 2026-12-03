@@ -1,3 +1,13 @@
+# เพิ่มเติม (3 ธ.ค. 2026): Deploy Manager ใช้ร่วมกับ Central Monitor
+- Hosts ซิงก์จาก Central อัตโนมัติ (แทนปุ่มนำเข้า) · ชื่อ / IP / port / user ตาม Central · ป้าย Central / ไม่พบใน Central
+- ปุ่ม "ตรวจเครื่อง": SSH / docker / compose ที่รันอยู่ (กดใช้ไฟล์ได้) / log ของ Central ที่ยังไม่เป็น Log Folders
+- เครื่องใหม่จาก Central ได้ Log Folders ตาม log ที่ Central ดึงอยู่ · เครื่องที่เลือกล่าสุดถูกเลือกไว้ทุกหน้า
+- ลิงก์ไปมา: Central (เลือกเครื่อง) -> Deploy ↗ · Deploy Manager -> Central ↗
+- งานของ Deploy Manager ขึ้นใน Activity log ของ Central (`deploy.*`) · งานที่ไม่สำเร็จแจ้ง Teams (หัวข้อ "Deploy Manager ไม่สำเร็จ")
+- รายละเอียด docs/DEPLOY-MANAGER-TH.md
+
+---
+
 # เพิ่มเติม (2 ธ.ค. 2026): Deploy Manager นำเข้า Hosts จาก Central Monitor
 - หน้า Hosts (admin): ปุ่ม "นำเข้าจาก Central Monitor" เลือกเครื่อง Linux (SSH) ของ Central มาเป็น Host ได้ (ชื่อ / IP / port / SSH user)
 - central-api: `GET /api/internal/ssh-hosts` ใช้ token `DEPLOY_CENTRAL_TOKEN` (install.sh สุ่มให้) ไม่ส่ง key / รหัสผ่าน

@@ -1537,6 +1537,7 @@ function renderMachines(ov) {
     setText("cur", cur || "-");
     q("#curWrap").hidden = !cur; q("#curHint").hidden = !!cur;
     q("#detail").hidden = !cur; q("#meta").hidden = !cur;
+    deployLink(webs.find(w => w.web === cur));
     renderLogWebs(webs);
 
     const cb = c => realChecks.filter(x => x.status === c).length;
@@ -1601,6 +1602,26 @@ function renderMachines(ov) {
         q("#mach").insertAdjacentHTML("afterbegin", `<div class="ghead droproot" data-group="" role="button">⤒ ระดับบนสุด / ไม่มีกลุ่ม <small>ลากเครื่อง / กลุ่มมาวางที่นี่ · ลากกลุ่มไปกลางหัวกลุ่มอื่น = เป็นกลุ่มย่อย</small></div>`);
         q("#mach").querySelectorAll("tr[data-web], .mtile[data-web], .mcard[data-web], .ghead[data-group]:not(.droproot)").forEach(n => { n.draggable = true; });
     }
+}
+
+/* ลิงก์ "Deploy ↗" ข้างชื่อเครื่องที่เลือก: เปิด Deploy Manager ที่เครื่องนี้ (เฉพาะ Linux / SSH และเมื่อเปิดใช้ Deploy Manager) */
+let DM_LINKS = null;
+function deployLink(w) {
+    const a = q("#dmGo"), sep = q("#dmSep");
+    if (!a) return;
+    const show = base => {
+        const ok = !!(w && base && w.os !== "windows" && w.kind !== "agent");
+        a.hidden = sep.hidden = !ok;
+        if (ok) a.href = `${base}#host=${encodeURIComponent(w.web)}`;
+    };
+    if (DM_LINKS) return show(DM_LINKS.base);
+    show("");
+    DM_LINKS = { base: "" };
+    apiGet("/api/links").then(d => {
+        const m = (d && d.deploy_manager) || {};
+        DM_LINKS.base = m.enabled ? (m.url || `${location.protocol}//${location.hostname}:${m.port || 8091}/`) : "";
+        show(DM_LINKS.base);
+    }).catch(() => { /* ไม่แสดงลิงก์ */ });
 }
 
 /* เปิดรายละเอียดเครื่อง (เหมือนคลิกแถว) */

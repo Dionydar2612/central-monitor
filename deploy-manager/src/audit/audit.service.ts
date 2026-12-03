@@ -32,7 +32,7 @@ export class AuditService {
   }
 
   async finish(id: number, result: 'success' | 'failed', errorSummary?: string) {
-    await this.prisma.auditLog.update({
+    const row = await this.prisma.auditLog.update({
       where: { id },
       data: {
         result,
@@ -40,6 +40,37 @@ export class AuditService {
         finishedAt: new Date(),
       },
     });
+    this.forwardToCentral(row);
+  }
+
+  // ส่งต่อไป Activity log ของ Central Monitor (+ แจ้ง Teams เมื่อ failed ตามที่ตั้งใน Central)
+  // ไม่รอผล / ไม่ทำให้งานหลักล้มถ้า Central ไม่ตอบ
+  private forwardToCentral(row: {
+    userEmail: string;
+    operationType: string;
+    targetName: string | null;
+    detail: string | null;
+    cmTicket: string | null;
+    result: string;
+    errorSummary: string | null;
+  }) {
+    const url = process.env.CENTRAL_API_URL;
+    const token = process.env.CENTRAL_API_TOKEN;
+    if (!url || !token) return;
+    fetch(`${url.replace(/\/$/, '')}/api/internal/deploy-event`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Central-Token': token },
+      body: JSON.stringify({
+        user: row.userEmail,
+        action: row.operationType,
+        target: row.targetName,
+        ok: row.result === 'success',
+        detail: row.detail,
+        error: row.errorSummary,
+        cm_ticket: row.cmTicket,
+      }),
+      signal: AbortSignal.timeout(10000),
+    }).catch(() => undefined);
   }
 
   // Wraps an action: creates a "running" audit row, runs fn(), marks the row

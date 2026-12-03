@@ -14,6 +14,7 @@ import UserManagementView from './components/UserManagementView';
 import Ms365SettingsView from './components/Ms365SettingsView';
 import SystemBackupView from './components/SystemBackupView';
 import type { LoginResponse } from './api/auth';
+import { centralLink, rememberTargetName } from './api/targets';
 const STORAGE_KEY = 'auth';
 type View =
   | 'dashboard'
@@ -32,7 +33,18 @@ type View =
   | 'system-backup';
 function App() {
   const [auth, setAuth] = useState<LoginResponse | null>(null);
-  const [view, setView] = useState<View>('dashboard');
+  const [view, setView] = useState<View>(() => {
+    // ลิงก์ "Deploy ↗" จาก Central Monitor: #host=<ชื่อเครื่อง> -> เลือกเครื่องนั้น + เปิด Container Status
+    const m = location.hash.match(/host=([^&]+)/);
+    if (!m) return 'dashboard';
+    rememberTargetName(decodeURIComponent(m[1]));
+    history.replaceState(null, '', location.pathname);
+    return 'containers';
+  });
+  const [centralHref, setCentralHref] = useState('');
+  useEffect(() => {
+    if (auth) centralLink().then(setCentralHref);
+  }, [auth]);
   useEffect(() => {
     const stored = localStorage.getItem(STORAGE_KEY);
     if (stored) {
@@ -58,7 +70,7 @@ function App() {
     ['containers', 'Container Status', 'สถานะ container · up / down / restart · log', false],
     ['images', 'Docker Images', 'image บนเครื่องปลายทาง', false],
     ['error-logs', 'Error Logs', 'log ที่มี error จากโฟลเดอร์ที่ตั้งไว้', false],
-    ['hosts', 'Hosts', 'เครื่องปลายทางที่จัดการผ่าน SSH', false],
+    ['hosts', 'Hosts', 'เครื่องจาก Central Monitor · ตรวจ SSH / docker · เลือก compose', false],
     ['ssh-key', 'My SSH Key', 'SSH key ของฉันแยกตามเครื่อง', false],
     ['config-files', 'Config Files', 'compose / config ของแต่ละ service', true],
     ['log-folders', 'Log Folders', 'โฟลเดอร์ log ที่ให้ดูได้', true],
@@ -76,6 +88,11 @@ function App() {
           <span>Build · Compose · Config · Log ของเครื่องปลายทาง</span>
         </div>
         <div className="user">
+          {centralHref && (
+            <a className="st-nav" href={centralHref} target="_blank" rel="noopener">
+              Central Monitor ↗
+            </a>
+          )}
           <span>
             Logged in as <b>{auth.user.email}</b>
             <span className="role">{auth.user.role}</span>

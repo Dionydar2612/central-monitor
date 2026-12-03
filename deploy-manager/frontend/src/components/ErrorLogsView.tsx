@@ -1,3 +1,4 @@
+import { pickTarget, rememberTarget } from '../api/targets';
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../api/client';
 import { listLogFiles, listLogFolders, type LogFile, type LogFolder } from '../api/logFolders';
@@ -31,7 +32,7 @@ function ErrorLogsView() {
   useEffect(() => {
     apiFetch('/targets').then((data: Target[]) => {
       setTargets(data);
-      if (data.length > 0) setTargetId(data[0].id);
+      if (data.length > 0) setTargetId(pickTarget(data));
     });
   }, []);
 
@@ -78,7 +79,7 @@ function ErrorLogsView() {
       <h2>Error Logs</h2>
 
       <div style={{ display: 'flex', gap: 12, marginBottom: 16, alignItems: 'center', flexWrap: 'wrap' }}>
-        <select value={targetId ?? ''} onChange={(e) => setTargetId(Number(e.target.value))}>
+        <select value={targetId ?? ''} onChange={(e) => setTargetId(rememberTarget(Number(e.target.value)))}>
           {targets.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name} ({t.host})

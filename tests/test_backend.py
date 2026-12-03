@@ -96,7 +96,26 @@ class Backend(unittest.TestCase):
                 rows = anon.get("/api/internal/ssh-hosts", headers={"X-Central-Token": "dm-token-123"}).json
                 self.assertNotIn("ag-01", [r["name"] for r in rows])
                 for r in rows:
-                    self.assertEqual(set(r), {"name", "host", "port", "user", "group"})
+                    self.assertEqual(set(r), {"name", "host", "port", "user", "group", "logs"})
+                # งานของ Deploy Manager -> Activity log (+ Teams เมื่อ failed ถ้าเปิดหัวข้อ deploy)
+                import audit_service, notify_service
+                sent = []
+                orig = notify_service.deploy_failed_async
+                notify_service.deploy_failed_async = lambda *a: sent.append(a)
+                try:
+                    ev = {"user": "a@x", "action": "compose.up", "target": "w1", "ok": False, "error": "boom", "cm_ticket": "CM-1"}
+                    self.assertEqual(anon.post("/api/internal/deploy-event", json=ev).status_code, 403)
+                    r = anon.post("/api/internal/deploy-event", json=ev, headers={"X-Central-Token": "dm-token-123"})
+                    self.assertEqual(r.status_code, 200)
+                    last = audit_service.read_entries("activity", limit=1)[0]
+                    self.assertEqual((last["action"], last["target"], last["ok"], last["details"]["cm_ticket"]),
+                                     ("deploy.compose.up", "w1", False, "CM-1"))
+                    self.assertEqual(len(sent), 1)
+                    anon.post("/api/internal/deploy-event", json={**ev, "ok": True}, headers={"X-Central-Token": "dm-token-123"})
+                    self.assertEqual(len(sent), 1)
+                finally:
+                    notify_service.deploy_failed_async = orig
+                self.assertIn("deploy", notify_service.LEVELS)
             finally:
                 os.environ.pop("DEPLOY_CENTRAL_TOKEN", None)
             self.assertEqual((info["token"], info["ca"], sorted(info["bins"])), (True, True, ["windows_exporter"]))

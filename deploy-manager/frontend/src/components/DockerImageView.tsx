@@ -1,3 +1,4 @@
+import { pickTarget, rememberTarget } from '../api/targets';
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../api/client';
 import { deleteImage, listImages, type ServiceImageGroup } from '../api/dockerImages';
@@ -23,7 +24,7 @@ function DockerImageView() {
   useEffect(() => {
     apiFetch('/targets').then((data: Target[]) => {
       setTargets(data);
-      if (data.length > 0) setTargetId(data[0].id);
+      if (data.length > 0) setTargetId(pickTarget(data));
     });
   }, []);
   useEffect(() => {
@@ -63,7 +64,7 @@ function DockerImageView() {
     <div className="card dm-view">
       <h2>Docker Images</h2>
       <div style={{ display: 'flex', gap: 12, marginBottom: 20, alignItems: 'center' }}>
-        <select value={targetId ?? ''} onChange={(e) => setTargetId(Number(e.target.value))}>
+        <select value={targetId ?? ''} onChange={(e) => setTargetId(rememberTarget(Number(e.target.value)))}>
           {targets.map((t) => (
             <option key={t.id} value={t.id}>
               {t.name} ({t.host})

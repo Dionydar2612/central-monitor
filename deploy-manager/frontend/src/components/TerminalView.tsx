@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { fetchTargets } from '../api/targets';
+import { fetchTargets, pickTarget, rememberTarget } from '../api/targets';
 import type { Target } from '../api/targets';
 import { fetchTabs, fetchTerminalView } from '../api/terminal';
 import type { TerminalResult } from '../api/terminal';
@@ -18,7 +18,7 @@ export default function TerminalView() {
     fetchTargets()
       .then((data) => {
         setTargets(data);
-        if (data.length > 0) setSelectedTargetId(data[0].id);
+        if (data.length > 0) setSelectedTargetId(pickTarget(data));
       })
       .catch((err) => setError(err.message));
 
@@ -59,7 +59,7 @@ export default function TerminalView() {
           Target:{' '}
           <select
             value={selectedTargetId ?? ''}
-            onChange={(e) => setSelectedTargetId(Number(e.target.value))}
+            onChange={(e) => setSelectedTargetId(rememberTarget(Number(e.target.value)))}
           >
             {targets.map((t) => (
               <option key={t.id} value={t.id}>

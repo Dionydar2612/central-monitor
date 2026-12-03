@@ -20,18 +20,27 @@
 3. `cm-update --rebuild`
 4. เปิด Settings -> การ์ด Deploy Manager -> login ครั้งแรก `admin@intellex.local` / `ChangeMe123!` แล้วเปลี่ยนรหัสทันที
 
-## Hosts: นำเข้าจาก Central Monitor
+## เชื่อมกับ Central Monitor
 
-หน้า Hosts (admin) มีปุ่ม **นำเข้าจาก Central Monitor** แสดงเครื่อง Linux (SSH) ทั้งหมดใน Central พร้อมชื่อ / IP / port / SSH user
-ติ๊กเลือกแล้วกดนำเข้า (เครื่องที่มีแล้ว ชื่อหรือ IP+port ซ้ำ จะข้ามให้) จากนั้นตั้ง Compose file path ต่อเอง
+| เรื่อง | ทำงานยังไง |
+|---|---|
+| Hosts | เครื่อง Linux (SSH) ใน Central ขึ้นในหน้า Hosts เอง (ซิงก์เมื่อเปิดหน้าและผ่านไปเกิน 1 นาที หรือกด **ซิงก์ตอนนี้**) ชื่อ / IP / port / SSH user ตาม Central เสมอ · ป้าย **Central** · เครื่องที่ลบออกจาก Central แล้วขึ้น **ไม่พบใน Central** และลบได้ · เพิ่มเครื่องเองได้ที่ **+ เพิ่มเครื่องเอง** |
+| SSH key | ใช้ key ของ Central (`keys/central_ed25519`) ให้อัตโนมัติ · ใครใส่ key ของตัวเองใน My SSH Key จะใช้ key นั้นแทน · ปิดได้ด้วย `DEPLOY_USE_CENTRAL_KEY=0` |
+| Log Folders | เครื่องใหม่จาก Central ได้ Log Folders ตาม log path ที่ Central ดึงอยู่ · เครื่องเดิมเพิ่มได้จากปุ่ม **ตรวจเครื่อง** > เพิ่มทั้งหมด |
+| ลิงก์ | Central: เลือกเครื่องใน WEB status -> **Deploy ↗** เปิด Deploy Manager ที่เครื่องนั้น (Container Status) · Deploy Manager: ปุ่ม **Central ↗** ในหน้า Hosts / **Central Monitor ↗** มุมขวาบน |
+| Activity log | ทุกงาน (build / compose up-down / แก้ไฟล์ / ลบ image / user ...) ขึ้นใน Central > Status & Logs > Activity log เป็น `deploy.*` |
+| แจ้งเตือน | งานที่ **ไม่สำเร็จ** ส่ง Teams ช่องเดียวกับ Central · เปิด / ปิดที่ Settings > Notifications หัวข้อ "Deploy Manager ไม่สำเร็จ" (ถ้าเคยกด Save การแจ้งเตือนไว้ก่อน ต้องติ๊กหัวข้อนี้เพิ่ม) |
+| Login | แยกจาก Central (บัญชีของ Deploy Manager เอง) |
 
-- SSH key: ใช้ key ของ Central (`keys/central_ed25519`) ให้อัตโนมัติ เครื่องที่ Central ดึง log ได้อยู่แล้วจึงใช้ได้ทันที
-  หน้า My SSH Key ขึ้น "ใช้ key ของ Central Monitor" · ใครใส่ key ของตัวเองไว้ จะใช้ key นั้นแทน
-  ข้อควรรู้: ทุกคนที่ไม่มี key ของตัวเองจะสั่งงานด้วยบัญชีเดียวกับ Central (ไม่ใช้ sudo) · บัญชีนั้นต้องอยู่กลุ่ม docker
-  ถึงจะดู / สั่ง container ได้ และต้องมีสิทธิ์อ่าน-เขียนไฟล์ compose / config · ปิดได้ด้วย `DEPLOY_USE_CENTRAL_KEY=0`
-- SSH user ที่ได้มาเป็นบัญชีที่ Central ใช้เก็บ log ถ้า deploy ใช้บัญชีอื่น ให้ลบแล้วเพิ่มใหม่ หรือแก้ใน Central ก่อนนำเข้า
-- Windows / cm-agent ไม่มี SSH จึงไม่แสดง
-- เชื่อมกันด้วย `DEPLOY_CENTRAL_TOKEN` ใน docker/.env (install.sh สร้างให้) ผ่าน network ภายในของ docker
+### ปุ่ม "ตรวจเครื่อง" (หน้า Hosts)
+
+ต่อ SSH ไปอ่านอย่างเดียว แล้วบอก:
+- SSH เข้าได้ไหม และเข้าด้วย user อะไร (ไม่ได้ = key ยังไม่อยู่ใน authorized_keys หรือ user ไม่ตรง)
+- docker ใช้ได้ไหม (ไม่มีสิทธิ์ -> บอกคำสั่ง `usermod -aG docker`)
+- docker compose ที่รันอยู่บนเครื่อง -> กด **ใช้ไฟล์นี้** แทนการพิมพ์ path
+- log ที่ Central ดึงอยู่แต่ยังไม่อยู่ใน Log Folders
+
+เครื่องที่เลือกล่าสุดจะถูกเลือกไว้ทุกหน้า (Terminal / Container / Images / Logs ...) ไม่ต้องเลือกซ้ำ
 
 ## ค่าเพิ่มเติมใน docker/.env
 
@@ -39,6 +48,7 @@
 - `DEPLOY_MANAGER_BIND` ว่าง = ใช้ค่าเดียวกับ `CENTRAL_WEB_BIND`
 - `DEPLOY_MANAGER_URL` ถ้าเข้าผ่าน reverse proxy / ชื่อโดเมน ให้ใส่ URL เต็ม การ์ดจะลิงก์ไปที่นี่แทน
 - `DEPLOY_MANAGER_ORIGIN` origin ที่เบราว์เซอร์ใช้ (CORS) เช่น `http://172.25.16.148:8091`
+- `CENTRAL_PUBLIC_URL` URL ของ Central สำหรับลิงก์จาก Deploy Manager (ว่าง = host เดียวกัน + `CENTRAL_WEB_PORT`)
 
 ## ข้อควรระวัง
 

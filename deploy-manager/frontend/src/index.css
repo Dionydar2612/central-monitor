@@ -73,3 +73,7 @@ pre{font-family:ui-monospace,Consolas,monospace;border-radius:8px}
 .login-box .error{margin-bottom:16px;padding:10px;border-radius:6px;background:#fee2e2;color:#991b1b;font-size:13px}
 
 @media (max-width:700px){.wrap{padding:14px 12px 24px}.card{padding:14px}}
+
+/* ลิงก์ไปหน้าอื่น / Central Monitor (แบบ .st-nav ของ Central) */
+.st-nav{display:inline-flex;align-items:center;gap:6px;font:500 13px inherit;font-family:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 12px;text-decoration:none}
+.st-nav:hover{border-color:var(--blue)}

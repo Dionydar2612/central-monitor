@@ -35,6 +35,8 @@ model Target {
   port            Int             @default(22)
   sshUsername     String
   composeFilePath String?
+  // manual = เพิ่มเองในหน้า Hosts · central = ซิงก์จาก Central Monitor (ชื่อ / host / port / user ตาม Central)
+  source          String          @default("manual")
   createdAt       DateTime        @default(now())
   updatedAt       DateTime        @updatedAt
   sshKeys         SshKey[]

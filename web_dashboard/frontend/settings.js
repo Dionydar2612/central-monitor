@@ -1162,7 +1162,7 @@ function resetAlerts() {
 
 /* ---------- Notifications: Microsoft Teams (/api/notify-settings) ---------- */
 const N_LABEL = { down: "เครื่อง Down", error: "Error (disk เต็ม, service หยุด, ...)", warning: "Warning",
-    recovered: "กลับมาปกติ (Recovered)", checks: "Web / SSL check" };
+    recovered: "กลับมาปกติ (Recovered)", checks: "Web / SSL check", deploy: "Deploy Manager ไม่สำเร็จ" };
 function renderNotify(d) {
     $("n_on").checked = !!d.enabled || !d.url_set;
     $("n_url").value = "";

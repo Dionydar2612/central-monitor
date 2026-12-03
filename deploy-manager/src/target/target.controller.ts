@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CreateTargetDto } from './dto/create-target.dto';
 import { UpdateTargetDto } from './dto/update-target.dto';
@@ -13,10 +14,34 @@ export class TargetController {
     return this.targetService.findAll();
   }
 
+  // ที่อยู่ Central Monitor (ลิงก์ "เปิดใน Central")
+  @Get('meta')
+  meta() {
+    return this.targetService.meta();
+  }
+
+  @Get('sync-status')
+  syncStatus() {
+    return this.targetService.syncStatus();
+  }
+
   @Roles('ADMIN')
-  @Get('central')
-  centralHosts() {
-    return this.targetService.centralHosts();
+  @Post('sync')
+  async sync() {
+    await this.targetService.sync();
+    return this.targetService.syncStatus();
+  }
+
+  // ตรวจเครื่อง (อ่านอย่างเดียว): SSH ได้ไหม · docker ใช้ได้ไหม · compose ที่รันอยู่ · log ของ Central ที่ยังไม่ได้เพิ่ม
+  @Post(':id/check')
+  check(@Param('id') id: string, @CurrentUser() user: any) {
+    return this.targetService.check(Number(id), user.sub);
+  }
+
+  @Roles('ADMIN')
+  @Post(':id/central-logs')
+  addCentralLogs(@Param('id') id: string) {
+    return this.targetService.addCentralLogFolders(Number(id));
   }
 
   @Roles('ADMIN')

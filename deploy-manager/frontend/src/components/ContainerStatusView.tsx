@@ -1,3 +1,4 @@
+import { pickTarget, rememberTarget } from '../api/targets';
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../api/client';
 import { downService, listContainers, upService, type ContainerStatus } from '../api/containers';
@@ -25,7 +26,7 @@ function ContainerStatusView() {
   useEffect(() => {
     apiFetch('/targets').then((data: Target[]) => {
       setTargets(data);
-      if (data.length > 0) setTargetId(data[0].id);
+      if (data.length > 0) setTargetId(pickTarget(data));
     });
   }, []);
   useEffect(() => {
@@ -86,7 +87,7 @@ function ContainerStatusView() {
       <div style={{ display: 'flex', gap: 12, marginBottom: 16, alignItems: 'center', flexWrap: 'wrap' }}>
         <select
           value={targetId ?? ''}
-          onChange={(e) => setTargetId(Number(e.target.value))}
+          onChange={(e) => setTargetId(rememberTarget(Number(e.target.value)))}
         >
           {targets.map((t) => (
             <option key={t.id} value={t.id}>

@@ -1,73 +1,52 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { createTarget, deleteTarget, fetchCentralHosts, fetchTargets, updateTarget } from '../api/targets';
-import type { CentralHost, Target } from '../api/targets';
+import {
+  addCentralLogs,
+  centralLink,
+  checkTarget,
+  createTarget,
+  deleteTarget,
+  fetchSyncStatus,
+  fetchTargets,
+  rememberTarget,
+  syncNow,
+  updateTarget,
+} from '../api/targets';
+import type { HostCheck, SyncStatus, Target } from '../api/targets';
 
 interface HostManagementProps {
   isAdmin: boolean;
 }
 
+const ok = (v: boolean) => (
+  <b style={{ color: v ? '#0a9a60' : '#e5484d', marginRight: 6 }}>{v ? '✓' : '✗'}</b>
+);
+
 export default function HostManagement({ isAdmin }: HostManagementProps) {
   const [targets, setTargets] = useState<Target[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [sync, setSync] = useState<SyncStatus | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [centralBase, setCentralBase] = useState('');
+
+  // ฟอร์มเพิ่มเครื่องเอง (เครื่องที่ไม่อยู่ใน Central)
+  const [showForm, setShowForm] = useState(false);
   const [name, setName] = useState('');
   const [host, setHost] = useState('');
   const [port, setPort] = useState('22');
   const [sshUsername, setSshUsername] = useState('');
-  const [composeFilePath, setComposeFilePath] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editComposePath, setEditComposePath] = useState('');
   const [savingCompose, setSavingCompose] = useState(false);
 
-  // นำเข้าจาก Central Monitor
-  const [central, setCentral] = useState<CentralHost[] | null>(null);
-  const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [importing, setImporting] = useState(false);
-  const [importMsg, setImportMsg] = useState<string | null>(null);
-
-  async function openImport() {
-    setError(null);
-    setImportMsg(null);
-    try {
-      const rows = await fetchCentralHosts();
-      setCentral(rows);
-      setPicked(new Set(rows.filter((r) => !r.exists).map((r) => r.name)));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'อ่านรายชื่อจาก Central Monitor ไม่ได้');
-    }
-  }
-
-  function togglePick(name: string) {
-    setPicked((p) => {
-      const n = new Set(p);
-      if (n.has(name)) n.delete(name);
-      else n.add(name);
-      return n;
-    });
-  }
-
-  async function doImport() {
-    if (!central) return;
-    setImporting(true);
-    setError(null);
-    const fails: string[] = [];
-    let ok = 0;
-    for (const r of central.filter((x) => !x.exists && picked.has(x.name))) {
-      try {
-        await createTarget({ name: r.name, host: r.host, port: r.port, sshUsername: r.user || 'root' });
-        ok++;
-      } catch (err) {
-        fails.push(`${r.name}: ${err instanceof Error ? err.message : err}`);
-      }
-    }
-    setImporting(false);
-    setCentral(null);
-    setImportMsg(`นำเข้าแล้ว ${ok} เครื่อง` + (fails.length ? ` · ไม่สำเร็จ ${fails.join(', ')}` : ''));
-    load();
-  }
+  // ผลตรวจเครื่อง
+  const [checkFor, setCheckFor] = useState<number | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [check, setCheck] = useState<HostCheck | null>(null);
 
   function load() {
     setLoading(true);
@@ -76,29 +55,40 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
       .then(setTargets)
       .catch((err) => setError(err.message))
       .finally(() => setLoading(false));
+    fetchSyncStatus().then(setSync).catch(() => undefined);
   }
 
   useEffect(() => {
     load();
+    centralLink().then((u) => setCentralBase(u.replace(/\/$/, '')));
   }, []);
+
+  async function doSync() {
+    setSyncing(true);
+    setError(null);
+    setMsg(null);
+    try {
+      setSync(await syncNow());
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ซิงก์ไม่สำเร็จ');
+      fetchSyncStatus().then(setSync).catch(() => undefined);
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
     try {
-      await createTarget({
-        name,
-        host,
-        port: Number(port) || 22,
-        sshUsername,
-        composeFilePath: composeFilePath || undefined,
-      });
+      await createTarget({ name, host, port: Number(port) || 22, sshUsername });
       setName('');
       setHost('');
       setPort('22');
       setSshUsername('');
-      setComposeFilePath('');
+      setShowForm(false);
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to create host');
@@ -107,27 +97,24 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
     }
   }
 
-  async function handleDelete(id: number) {
-    if (!confirm('Delete this host?')) return;
+  async function handleDelete(t: Target) {
+    if (!confirm(`ลบ ${t.name} ออกจาก Deploy Manager?`)) return;
     try {
-      await deleteTarget(id);
+      await deleteTarget(t.id);
+      if (checkFor === t.id) setCheckFor(null);
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete host');
     }
   }
 
-  function startEditCompose(t: Target) {
-    setEditingId(t.id);
-    setEditComposePath(t.composeFilePath ?? '');
-  }
-
-  async function saveCompose(id: number) {
+  async function saveCompose(id: number, path: string) {
     setSavingCompose(true);
     setError(null);
     try {
-      await updateTarget(id, { composeFilePath: editComposePath });
+      await updateTarget(id, { composeFilePath: path });
       setEditingId(null);
+      setCheck((c) => (c ? { ...c, composeFilePath: path } : c));
       load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save composeFilePath');
@@ -136,75 +123,66 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
     }
   }
 
+  async function runCheck(t: Target) {
+    rememberTarget(t.id);
+    setCheckFor(t.id);
+    setCheck(null);
+    setChecking(true);
+    setMsg(null);
+    try {
+      setCheck(await checkTarget(t.id));
+    } catch (err) {
+      setCheck({
+        target: t.name,
+        logCandidates: [],
+        ssh: { ok: false, error: err instanceof Error ? err.message : String(err) },
+      });
+    } finally {
+      setChecking(false);
+    }
+  }
+
+  async function importLogs(id: number) {
+    try {
+      const r = await addCentralLogs(id);
+      setMsg(`เพิ่ม Log Folders แล้ว ${r.added} รายการ`);
+      setCheck((c) => (c ? { ...c, logCandidates: [] } : c));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'เพิ่ม Log Folders ไม่สำเร็จ');
+    }
+  }
+
+  const checked = targets.find((t) => t.id === checkFor);
+
   return (
     <div className="card dm-view">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <h2>Host Management</h2>
-        {isAdmin && central === null && (
-          <button onClick={openImport}>นำเข้าจาก Central Monitor</button>
-        )}
+        <h2>Hosts</h2>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          {sync && (
+            <span style={{ fontSize: 13, color: sync.ok ? 'var(--mut)' : '#e5484d' }}>
+              {!sync.configured
+                ? 'ยังไม่ได้เชื่อมกับ Central Monitor'
+                : sync.ok
+                  ? `ซิงก์จาก Central ${sync.count} เครื่อง · ${sync.at ? new Date(sync.at).toLocaleTimeString() : '-'}`
+                  : `ซิงก์ไม่สำเร็จ: ${sync.error ?? ''}`}
+            </span>
+          )}
+          {isAdmin && (
+            <button onClick={doSync} disabled={syncing}>
+              {syncing ? 'กำลังซิงก์...' : 'ซิงก์ตอนนี้'}
+            </button>
+          )}
+          {isAdmin && !showForm && <button onClick={() => setShowForm(true)}>+ เพิ่มเครื่องเอง</button>}
+        </div>
       </div>
       {error && <p style={{ color: '#e5484d' }}>{error}</p>}
-      {importMsg && <p style={{ color: '#0a9a60' }}>{importMsg}</p>}
-      {isAdmin && central !== null && (
-        <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 14, marginBottom: 20, background: 'var(--chip)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-            <b>เครื่อง Linux ใน Central Monitor</b>
-            <div style={{ display: 'flex', gap: 6 }}>
-              <button
-                type="submit"
-                onClick={doImport}
-                disabled={importing || !central.some((x) => !x.exists && picked.has(x.name))}
-              >
-                {importing ? 'กำลังนำเข้า...' : `นำเข้า ${central.filter((x) => !x.exists && picked.has(x.name)).length} เครื่อง`}
-              </button>
-              <button onClick={() => setCentral(null)}>ยกเลิก</button>
-            </div>
-          </div>
-          {central.length === 0 ? (
-            <p style={{ color: 'var(--mut)' }}>ไม่มีเครื่อง Linux (SSH) ใน Central Monitor</p>
-          ) : (
-            <table>
-              <thead>
-                <tr>
-                  <th></th>
-                  <th>Name</th>
-                  <th>Host</th>
-                  <th>Port</th>
-                  <th>SSH User</th>
-                  <th>Group</th>
-                </tr>
-              </thead>
-              <tbody>
-                {central.map((r) => (
-                  <tr key={r.name} style={r.exists ? { color: 'var(--mut)' } : undefined}>
-                    <td>
-                      <input
-                        type="checkbox"
-                        disabled={r.exists}
-                        checked={!r.exists && picked.has(r.name)}
-                        onChange={() => togglePick(r.name)}
-                      />
-                    </td>
-                    <td>
-                      {r.name}
-                      {r.exists && <span className="role">มีแล้ว</span>}
-                    </td>
-                    <td>{r.host}</td>
-                    <td>{r.port}</td>
-                    <td>{r.user}</td>
-                    <td>{r.group}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-      )}
-      {isAdmin && (
+      {msg && <p style={{ color: '#0a9a60' }}>{msg}</p>}
+
+      {isAdmin && showForm && (
         <form
           onSubmit={handleSubmit}
-          style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap', alignItems: 'flex-end' }}
+          style={{ display: 'flex', gap: 8, margin: '4px 0 18px', flexWrap: 'wrap', alignItems: 'flex-end' }}
         >
           <div>
             <label style={{ display: 'block', fontSize: 12 }}>Name</label>
@@ -222,42 +200,54 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
             <label style={{ display: 'block', fontSize: 12 }}>SSH Username</label>
             <input value={sshUsername} onChange={(e) => setSshUsername(e.target.value)} required />
           </div>
-          <div>
-            <label style={{ display: 'block', fontSize: 12 }}>Compose file path (optional)</label>
-            <input
-              value={composeFilePath}
-              onChange={(e) => setComposeFilePath(e.target.value)}
-              placeholder="/opt/app/docker-compose.yml"
-              style={{ width: 260 }}
-            />
-          </div>
           <button type="submit" disabled={submitting}>
-            {submitting ? 'Adding...' : 'Add Host'}
+            {submitting ? 'Adding...' : 'เพิ่ม'}
+          </button>
+          <button type="button" onClick={() => setShowForm(false)}>
+            ยกเลิก
           </button>
         </form>
       )}
-      {loading ? (
+
+      {loading && !targets.length ? (
         <p>Loading...</p>
       ) : (
-        <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+        <table>
           <thead>
-            <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
-              <th style={{ padding: 8 }}>Name</th>
-              <th style={{ padding: 8 }}>Host</th>
-              <th style={{ padding: 8 }}>Port</th>
-              <th style={{ padding: 8 }}>SSH User</th>
-              <th style={{ padding: 8 }}>Compose file path</th>
-              {isAdmin && <th style={{ padding: 8 }}></th>}
+            <tr>
+              <th>Name</th>
+              <th>Host</th>
+              <th>SSH User</th>
+              <th>Compose file</th>
+              <th></th>
             </tr>
           </thead>
           <tbody>
+            {targets.length === 0 && (
+              <tr>
+                <td colSpan={5} style={{ color: 'var(--mut)', textAlign: 'center' }}>
+                  ยังไม่มีเครื่อง · เครื่อง Linux ใน Central Monitor จะขึ้นที่นี่เอง
+                </td>
+              </tr>
+            )}
             {targets.map((t) => (
-              <tr key={t.id} style={{ borderBottom: '1px solid var(--line)' }}>
-                <td style={{ padding: 8 }}>{t.name}</td>
-                <td style={{ padding: 8 }}>{t.host}</td>
-                <td style={{ padding: 8 }}>{t.port}</td>
-                <td style={{ padding: 8 }}>{t.sshUsername}</td>
-                <td style={{ padding: 8, fontFamily: 'monospace', fontSize: 13 }}>
+              <tr key={t.id} style={checkFor === t.id ? { background: 'var(--fill)' } : undefined}>
+                <td>
+                  <b>{t.name}</b>
+                  {t.source === 'central' && t.inCentral !== false && <span className="role">Central</span>}
+                  {t.source === 'central' && t.inCentral === false && (
+                    <span className="role" style={{ color: '#c27c00' }}>
+                      ไม่พบใน Central
+                    </span>
+                  )}
+                  {t.centralGroup && <div style={{ fontSize: 12, color: 'var(--mut)' }}>{t.centralGroup}</div>}
+                </td>
+                <td>
+                  {t.host}
+                  {t.port !== 22 && <span style={{ color: 'var(--mut)' }}>:{t.port}</span>}
+                </td>
+                <td>{t.sshUsername}</td>
+                <td style={{ fontFamily: 'monospace', fontSize: 13 }}>
                   {editingId === t.id ? (
                     <div style={{ display: 'flex', gap: 6 }}>
                       <input
@@ -266,31 +256,144 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
                         style={{ width: 240 }}
                         placeholder="/opt/app/docker-compose.yml"
                       />
-                      <button onClick={() => saveCompose(t.id)} disabled={savingCompose}>
+                      <button onClick={() => saveCompose(t.id, editComposePath)} disabled={savingCompose}>
                         {savingCompose ? '...' : 'บันทึก'}
                       </button>
                       <button onClick={() => setEditingId(null)}>ยกเลิก</button>
                     </div>
                   ) : (
                     <>
-                      {t.composeFilePath || <span style={{ color: 'var(--mut)' }}>(ยังไม่ตั้งค่า)</span>}
+                      {t.composeFilePath || <span style={{ color: 'var(--mut)' }}>-</span>}
                       {isAdmin && (
-                        <button style={{ marginLeft: 8 }} onClick={() => startEditCompose(t)}>
+                        <button
+                          style={{ marginLeft: 8 }}
+                          onClick={() => {
+                            setEditingId(t.id);
+                            setEditComposePath(t.composeFilePath ?? '');
+                          }}
+                        >
                           แก้ไข
                         </button>
                       )}
                     </>
                   )}
                 </td>
-                {isAdmin && (
-                  <td style={{ padding: 8 }}>
-                    <button onClick={() => handleDelete(t.id)}>Delete</button>
-                  </td>
-                )}
+                <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
+                  <button onClick={() => runCheck(t)} disabled={checking && checkFor === t.id}>
+                    {checking && checkFor === t.id ? 'กำลังตรวจ...' : 'ตรวจเครื่อง'}
+                  </button>{' '}
+                  {centralBase && t.source === 'central' && (
+                    <a
+                      className="st-nav"
+                      href={`${centralBase}/?web=${encodeURIComponent(t.name)}`}
+                      target="_blank"
+                      rel="noopener"
+                    >
+                      Central ↗
+                    </a>
+                  )}{' '}
+                  {isAdmin && (t.source !== 'central' || t.inCentral === false) && (
+                    <button onClick={() => handleDelete(t)}>ลบ</button>
+                  )}
+                </td>
               </tr>
             ))}
           </tbody>
         </table>
+      )}
+
+      {checked && (check || checking) && (
+        <div style={{ border: '1px solid var(--line)', borderRadius: 8, padding: 14, marginTop: 16, background: 'var(--chip)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+            <b>ตรวจเครื่อง {checked.name}</b>
+            <button onClick={() => setCheckFor(null)}>ปิด</button>
+          </div>
+          {checking && <p style={{ color: 'var(--mut)' }}>กำลังเชื่อมต่อ...</p>}
+          {check && (
+            <div style={{ display: 'grid', gap: 10, fontSize: 14 }}>
+              <div>
+                {ok(check.ssh.ok)}SSH{' '}
+                {check.ssh.ok ? (
+                  <span style={{ color: 'var(--mut)' }}>
+                    เข้าได้ด้วย user <b>{check.ssh.user}</b>
+                  </span>
+                ) : (
+                  <span style={{ color: '#e5484d' }}>{check.ssh.error}</span>
+                )}
+              </div>
+              {check.ssh.ok && check.docker && (
+                <div>
+                  {ok(check.docker.ok)}Docker{' '}
+                  {check.docker.ok ? (
+                    <span style={{ color: 'var(--mut)' }}>
+                      {check.docker.version}
+                      {check.compose ? ` · compose ${check.compose}` : ' · ไม่มี docker compose plugin'}
+                    </span>
+                  ) : (
+                    <span style={{ color: '#e5484d' }}>
+                      {check.docker.error}
+                      {/กลุ่ม docker/.test(check.docker.error ?? '') && (
+                        <>
+                          {' '}
+                          — บนเครื่องนั้นรัน <code>sudo usermod -aG docker {check.ssh.user}</code>
+                        </>
+                      )}
+                    </span>
+                  )}
+                </div>
+              )}
+              {check.ssh.ok && check.docker?.ok && (
+                <div>
+                  {ok(!!check.composeFilePath)}Compose file{' '}
+                  {(check.projects ?? []).length === 0 ? (
+                    <span style={{ color: 'var(--mut)' }}>ไม่พบ docker compose ที่รันอยู่บนเครื่องนี้ · ใส่ path เองที่ปุ่มแก้ไข</span>
+                  ) : (
+                    <table style={{ marginTop: 6 }}>
+                      <thead>
+                        <tr>
+                          <th>Project</th>
+                          <th>สถานะ</th>
+                          <th>ไฟล์</th>
+                          <th></th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {(check.projects ?? []).map((p) => (
+                          <tr key={p.name + p.file}>
+                            <td>{p.name}</td>
+                            <td>{p.status}</td>
+                            <td style={{ fontFamily: 'monospace', fontSize: 13 }}>{p.file}</td>
+                            <td style={{ textAlign: 'right' }}>
+                              {check.composeFilePath === p.file ? (
+                                <span className="role">ใช้อยู่</span>
+                              ) : (
+                                isAdmin &&
+                                p.file && (
+                                  <button onClick={() => saveCompose(checked.id, p.file)} disabled={savingCompose}>
+                                    ใช้ไฟล์นี้
+                                  </button>
+                                )
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              )}
+              {check.logCandidates.length > 0 && (
+                <div>
+                  <b style={{ color: 'var(--blue)', marginRight: 6 }}>+</b>Log ที่ Central ดึงอยู่ ยังไม่อยู่ใน Log Folders:{' '}
+                  <span style={{ fontFamily: 'monospace', fontSize: 13 }}>
+                    {check.logCandidates.map((l) => `${l.folderPath}/${l.filenamePattern}`).join(', ')}
+                  </span>{' '}
+                  {isAdmin && <button onClick={() => importLogs(checked.id)}>เพิ่มทั้งหมด</button>}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
       )}
     </div>
   );

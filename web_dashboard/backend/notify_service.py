@@ -25,7 +25,7 @@ import settings
 import card_templates
 import targets_service
 
-LEVELS = ("down", "error", "warning", "recovered", "checks", "software")
+LEVELS = ("down", "error", "warning", "recovered", "checks", "software", "deploy")
 def _teams(doc):
     return dict(((doc.get("notify") or {}).get("teams")) or {})
 
@@ -257,3 +257,22 @@ def request_summary():
     with open(SUMMARY_REQUEST_FILE, "w") as f:
         f.write("1")
     return True, "จะส่งการ์ดสรุปภายใน ~30 วินาที"
+
+
+def deploy_failed_async(user, action, target, details):
+    """Deploy Manager: งานไม่สำเร็จ -> การ์ด Teams (เปิด / ปิดด้วยหัวข้อ "deploy" ใน Settings > Notifications)
+    ส่งใน thread แยก ไม่ให้ Deploy Manager ต้องรอ Teams"""
+    st = get_settings()
+    if not st["enabled"] or "deploy" not in st["levels"]:
+        return False
+    url = main_url()
+    if not url:
+        return False
+    facts = [("Device", target or "-"), ("Sensor", f"Deploy Manager · {action}"), ("Status", "Failed"),
+             ("User", user), ("CM Ticket", details.get("cm_ticket")), ("Detail", details.get("detail")),
+             ("Error", details.get("error")),
+             ("Time", datetime.now().astimezone().strftime("%d/%m/%Y %H:%M:%S"))]
+    card = fact_card(f"Deploy Manager: {action} ไม่สำเร็จ · {target or '-'}", "attention", facts)
+    import threading
+    threading.Thread(target=post, args=(url, card), daemon=True).start()
+    return True

@@ -151,7 +151,7 @@ def require_authentication():
     if request.path in ("/health", "/login", "/api/login"):
         return None
 
-    if request.path == "/api/internal/ssh-hosts":
+    if request.path in ("/api/internal/ssh-hosts", "/api/internal/deploy-event"):
         return None                                # ตรวจ token ของ Deploy Manager ในตัว endpoint เอง
 
     if request.path.startswith("/static/"):
@@ -1474,23 +1474,49 @@ def targets_windows_setup():
                     headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
 
 
-@app.get("/api/internal/ssh-hosts")
-def internal_ssh_hosts():
-    """รายชื่อเครื่อง Linux (SSH) ให้ Deploy Manager นำเข้าเป็น Hosts
-    ใช้ header X-Central-Token = DEPLOY_CENTRAL_TOKEN (ไม่ตั้ง token = ปิด) · ไม่ส่ง key / รหัสผ่านใด ๆ"""
+def _deploy_token_ok():
+    """header X-Central-Token ต้องตรงกับ DEPLOY_CENTRAL_TOKEN (ไม่ตั้ง token = ปิดทั้งหมด)"""
     import hmac
     want = os.environ.get("DEPLOY_CENTRAL_TOKEN", "")
     got = request.headers.get("X-Central-Token", "")
-    if not want or not hmac.compare_digest(want.encode(), got.encode()):
+    return bool(want) and hmac.compare_digest(want.encode(), got.encode())
+
+
+@app.get("/api/internal/ssh-hosts")
+def internal_ssh_hosts():
+    """รายชื่อเครื่อง Linux (SSH) ให้ Deploy Manager ซิงก์เป็น Hosts (+ log path ที่ central ดึงอยู่ -> Log Folders)
+    ใช้ token ของ Deploy Manager · ไม่ส่ง key / รหัสผ่านใด ๆ"""
+    if not _deploy_token_ok():
         return jsonify({"error": "forbidden"}), 403
     out = []
     for t in targets_service.list_targets():
         if t.get("type") != "ssh" or not t.get("host"):
             continue
         ssh = t.get("ssh") or {}
+        logs = [{"name": str(x.get("name") or ""), "path": str(x.get("path") or "")}
+                for x in t.get("logs") or [] if isinstance(x, dict) and str(x.get("path") or "").startswith("/")]
         out.append({"name": t.get("name"), "host": t.get("host"), "port": int(ssh.get("port") or 22),
-                    "user": ssh.get("user") or "", "group": t.get("group") or ""})
+                    "user": ssh.get("user") or "", "group": t.get("group") or "", "logs": logs})
     return jsonify(out)
+
+
+@app.post("/api/internal/deploy-event")
+def internal_deploy_event():
+    """Deploy Manager ส่งงานที่ทำเสร็จ (build / compose up-down / แก้ไฟล์ / ลบ image ...) มาเก็บใน Activity log
+    failed -> แจ้ง Teams ตามที่ตั้งใน Settings > Notifications (หัวข้อ Deploy Manager)"""
+    if not _deploy_token_ok():
+        return jsonify({"error": "forbidden"}), 403
+    d = request.get_json(silent=True) or {}
+    s = lambda k, n=300: str(d.get(k) or "")[:n]
+    ok = bool(d.get("ok"))
+    details = {k: v for k, v in (("detail", s("detail", 500)), ("error", s("error", 1000)),
+                                 ("cm_ticket", s("cm_ticket", 100))) if v}
+    audit_service.append_audit({"user": s("user", 120), "role": "deploy-manager", "ip": _client_ip(),
+                                "action": "deploy." + (s("action", 60) or "unknown"), "target": s("target", 120) or None,
+                                "ok": ok, "status": None, "details": details})
+    if not ok:
+        notify_service.deploy_failed_async(s("user", 120), s("action", 60), s("target", 120), details)
+    return jsonify({"ok": True})
 
 
 @app.get("/api/links")
