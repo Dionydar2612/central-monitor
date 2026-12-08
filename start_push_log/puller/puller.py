@@ -49,6 +49,7 @@ from scheduler import run_forever
 from sensor_monitor import start as start_sensor_monitor
 from web_checks import start as start_web_checks
 from ntp_monitor import start as start_ntp_monitor
+from search_analytics import start as start_search_analytics
 from agent_bridge import start as start_agent_bridge
 from windows_pull import start as start_windows_pull
 
@@ -97,6 +98,7 @@ def main():
     start_buffer_cleaner()      # ลบไฟล์ใน data/buffer ที่ครบอายุ thread แยก (เดิมเป็น container buffer-cleaner)
     start_web_checks()          # เช็คเว็บ/SSL (puller.yaml -> checks:) thread แยก
     start_ntp_monitor()         # ตรวจ NTP server (puller.yaml -> ntp.servers) thread แยก
+    start_search_analytics()    # User Analytics: อ่าน Nginx access log -> สถิติการค้นหา (puller.yaml -> search_analytics)
     start_sensor_monitor()      # สถานะ sensor ต่อเครื่อง (CPU/Memory/Disk/Availability/Log pull) + System log
 
     try:

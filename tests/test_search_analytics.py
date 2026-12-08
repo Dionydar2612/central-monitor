@@ -1,0 +1,301 @@
+"""
+tests/test_search_analytics.py - User Analytics (puller/search_analytics.py + backend/analytics_service.py)
+
+ใช้ SQLite จริง (ไฟล์ชั่วคราว) + ไฟล์ log ชั่วคราว ไม่แตะระบบจริง
+    parse / ถอด URL / จัดประเภท endpoint / สถานะ / ตัวตน / normalize / เวลาไทย
+    ingest กันซ้ำ / สรุปวัน-เดือนรันซ้ำได้ / retention ไม่เปลี่ยนสถิติ / สรุปไม่ตรงไม่ลบ
+    อ่านไฟล์ต่อจาก offset / rotate / truncate / sync ทั้งรอบ + กู้คืน / path นอก root
+    (หน้าเว็บ / API / สิทธิ์ admin / ตั้งค่า / CSV: tests/test_backend.py test_user_analytics)
+"""
+
+import hashlib
+import os
+import shutil
+import sqlite3
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "start_push_log", "puller"))
+
+try:
+    import yaml  # noqa: F401  (config.py ของ puller ต้องใช้)
+    import search_analytics as sa
+except ImportError as e:  # pragma: no cover
+    sa = None
+    SKIP = str(e)
+else:
+    SKIP = ""
+
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+
+
+def line(ip="171.100.1.2", t="24/Nov/2026:04:28:37 +0000", uri=None, status=200, size=1378, extra="", method="GET"):
+    uri = uri or "/api/company/search-juristicpersoninfo?q=GMM%20GRAMMY%20PUBLIC%20COMPANY%20LIMITED&jid=0107546000164"
+    return f'{ip} - - [{t}] "{method} {uri} HTTP/1.1" {status} {size} "https://intellex.thaiquest.com/find?q=x" "{UA}"{extra}'
+
+
+def ev(**kw):
+    ln = line(**kw)
+    return sa.to_event(sa.parse_line(ln), sa.DEFAULT_RULES, "test", hashlib.sha1(ln.encode()).hexdigest())
+
+
+@unittest.skipIf(sa is None, f"ไม่มีไลบรารี: {SKIP}")
+class Parse(unittest.TestCase):
+    def test_parse_and_decode(self):
+        r = sa.parse_line(line())
+        self.assertEqual(r["ip"], "171.100.1.2")
+        self.assertEqual(r["time"], datetime(2026, 11, 24, 4, 28, 37, tzinfo=timezone.utc))
+        self.assertEqual(r["path"], "/api/company/search-juristicpersoninfo")
+        self.assertEqual(r["params"]["q"], ["GMM GRAMMY PUBLIC COMPANY LIMITED"])
+        self.assertEqual((r["status"], r["size"]), (200, 1378))
+        self.assertIsNone(sa.parse_line("garbage"))
+        th = sa.parse_line(line(uri="/api/people/search-personinfo?q=%E0%B8%AA%E0%B8%A1%E0%B8%8A%E0%B8%B2%E0%B8%A2"))
+        self.assertEqual(th["params"]["q"], ["สมชาย"])
+
+    def test_only_search_endpoints(self):
+        self.assertIsNone(ev(uri="/api/user/quota"))
+        self.assertIsNone(ev(uri="/find?q=abc&_rsc=1"))
+        e = ev()
+        self.assertEqual((e["category"], e["kind"], e["jid"]), ("company", "search", "0107546000164"))
+        s = ev(uri="/api/people/search-suggest?name=%E0%B8%AA%E0%B8%A1")
+        self.assertEqual((s["kind"], s["originalQuery"]), ("suggest", "สม"))
+
+    def test_status(self):
+        self.assertEqual(ev(status=200)["searchStatus"], "SUCCESS")
+        self.assertEqual(ev(status=304)["searchStatus"], "SUCCESS")
+        self.assertEqual(ev(status=500)["searchStatus"], "ERROR")
+        self.assertEqual(ev(status=403)["searchStatus"], "DENIED")
+        self.assertEqual(ev(status=404)["searchStatus"], "ERROR")
+        self.assertEqual(ev(extra=" results=0")["searchStatus"], "NO_RESULT")
+        self.assertEqual(ev(extra=" results=12")["resultCount"], 12)
+
+    def test_identity(self):
+        a = ev()
+        self.assertEqual((a["userKey"], a["identity"]), ("ip:171.100.1.2", "ESTIMATED_IP"))
+        b = ev(extra=" user=alice@thaiquest.com")
+        self.assertEqual((b["userKey"], b["identity"]), ("user:alice@thaiquest.com", "VERIFIED"))
+
+    def test_normalize(self):
+        self.assertEqual(sa.normalize_keyword("  GMM   Grammy "), "gmm grammy")
+        self.assertEqual(sa.display_keyword("  GMM   Grammy "), "GMM Grammy")
+        self.assertNotEqual(sa.normalize_keyword("ปตท"), sa.normalize_keyword("ปตท."))
+        self.assertIsNone(sa.normalize_keyword("   "))
+
+    def test_thai_day(self):
+        self.assertEqual(sa.local_day(datetime(2026, 11, 23, 18, 0, tzinfo=timezone.utc)), "2026-11-24")
+        self.assertEqual(sa.local_day(datetime(2026, 11, 23, 16, 59, 59, tzinfo=timezone.utc)), "2026-11-23")
+        self.assertEqual(ev(t="23/Nov/2026:18:30:00 +0000")["day"], "2026-11-24")
+
+
+def seed_events():
+    return [
+        ev(t="01/Oct/2026:03:00:00 +0000"),
+        ev(t="01/Oct/2026:03:05:00 +0000", status=500),
+        ev(t="01/Oct/2026:04:00:00 +0000", ip="10.0.0.9", uri="/api/people/search-personinfo?q=%E0%B8%AA%E0%B8%A1%E0%B8%8A%E0%B8%B2%E0%B8%A2"),
+        ev(t="01/Oct/2026:04:00:01 +0000", ip="10.0.0.9", uri="/api/people/search-suggest?name=%E0%B8%AA"),
+        ev(t="02/Oct/2026:05:00:00 +0000", status=403),
+        ev(t="15/Nov/2026:05:00:00 +0000", ip="10.0.0.9"),
+    ]
+
+
+def aggregate_all(db):
+    days = sa.dirty_days(db)
+    for d in days:
+        sa.aggregate_day(db, d)
+    for m in sorted({d[:7] for d in days}):
+        sa.aggregate_month(db, m)
+    return days
+
+
+def snapshot(db):
+    q = lambda s: [tuple(r) for r in db.execute(s)]  # noqa: E731
+    return {
+        "du": q("SELECT day,userKey,kind,total,success,failed,denied,uniqueKeywords FROM DailyUserSummary ORDER BY 1,2,3"),
+        "duk": q("SELECT day,userKey,category,normalizedKeyword,total FROM DailyUserKeywordSummary ORDER BY 1,2,3,4"),
+        "dk": q("SELECT day,category,normalizedKeyword,total,uniqueUsers FROM DailyKeywordSummary ORDER BY 1,2,3"),
+        "dc": q("SELECT day,category,total,uniqueUsers FROM DailyCategorySummary ORDER BY 1,2"),
+        "mu": q("SELECT month,userKey,kind,total,activeDays FROM MonthlyUserSummary ORDER BY 1,2,3"),
+        "mk": q("SELECT month,category,normalizedKeyword,total,uniqueUsers FROM MonthlyKeywordSummary ORDER BY 1,2,3"),
+    }
+
+
+@unittest.skipIf(sa is None, f"ไม่มีไลบรารี: {SKIP}")
+class Store(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.db = sa.connect(os.path.join(self.tmp, "a.db"))
+
+    def tearDown(self):
+        self.db.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_no_duplicates(self):
+        self.assertEqual(sa.insert_events(self.db, seed_events()), 6)
+        self.assertEqual(sa.insert_events(self.db, seed_events()), 0)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM SearchEvent").fetchone()[0], 6)
+
+    def test_aggregate_correct_and_rerunnable(self):
+        sa.insert_events(self.db, seed_events())
+        aggregate_all(self.db)
+        s1 = snapshot(self.db)
+        oct1 = [(u, k, t, ok, f) for d, u, k, t, ok, f, _, _ in s1["du"] if d == "2026-10-01"]
+        self.assertEqual(oct1, [("ip:10.0.0.9", "search", 1, 1, 0), ("ip:10.0.0.9", "suggest", 1, 1, 0),
+                                ("ip:171.100.1.2", "search", 2, 1, 1)])
+        mu = [r for r in s1["mu"] if r[0] == "2026-10" and r[1] == "ip:171.100.1.2"][0]
+        self.assertEqual((mu[3], mu[4]), (3, 2))
+        self.assertFalse(any(r[2].endswith("_suggest") for r in s1["duk"]))      # autocomplete ไม่เป็นคำค้น
+        mk = [r for r in s1["mk"] if r[0] == "2026-10" and r[1] == "company"][0]
+        self.assertEqual((mk[3], mk[4]), (3, 1))
+        sa.mark_dirty(self.db, ["2026-10-01", "2026-10-02", "2026-11-15"])
+        aggregate_all(self.db)
+        self.assertEqual(snapshot(self.db), s1)
+
+    def test_group_parallel_calls_into_one_search(self):
+        """หน้า /find ยิง API 4 หมวดพร้อมกันด้วยคำเดียว = การค้นหา 1 ครั้ง · สถานะรวม = แย่สุด · รายหมวดยังนับต่อ call"""
+        q = "q=PTT"
+        evs = [ev(t="24/Nov/2026:04:37:59 +0000", uri=f"/api/news/search?{q}&page=1"),
+               ev(t="24/Nov/2026:04:37:59 +0000", uri=f"/api/procurement/search?{q}&page=1", status=500),
+               ev(t="24/Nov/2026:04:38:00 +0000", uri=f"/api/people/search-personinfo?{q}"),
+               ev(t="24/Nov/2026:04:38:00 +0000", uri=f"/api/company/search-juristicpersoninfo?{q}"),
+               ev(t="24/Nov/2026:04:38:00 +0000", uri="/api/company/search-suggest?q=PT"),
+               ev(t="24/Nov/2026:04:39:30 +0000", uri=f"/api/company/search-juristicpersoninfo?{q}")]  # อีกครั้ง (เกิน 10 วิ)
+        self.assertEqual(sa.insert_events(self.db, evs[:3]), 3)
+        self.assertEqual(sa.insert_events(self.db, evs[3:]), 3)        # รอบต่อมา (ต่อ action เดิมจาก DB)
+        aggregate_all(self.db)
+        du = {r[0]: r[1:] for r in self.db.execute(
+            "SELECT kind, total, success, failed FROM DailyUserSummary WHERE day='2026-11-24'")}
+        self.assertEqual(du["search"], (2, 1, 1))                       # 2 การค้นหา: ครั้งแรก error (procurement 500)
+        self.assertEqual(du["suggest"], (1, 1, 0))
+        cats = dict(self.db.execute("SELECT category, total FROM DailyCategorySummary WHERE day='2026-11-24'").fetchall())
+        self.assertEqual(cats, {"company": 2, "company_suggest": 1, "news": 1, "person": 1, "procurement": 1})
+        kw = self.db.execute("SELECT category, total FROM DailyKeywordSummary WHERE day='2026-11-24' ORDER BY category").fetchall()
+        self.assertEqual(kw, [("company", 1), ("company+news+person+procurement", 1)])
+
+    def test_retention_keeps_summaries(self):
+        sa.insert_events(self.db, seed_events())
+        aggregate_all(self.db)
+        before = snapshot(self.db)
+        sa.insert_events(self.db, [ev(t="03/Oct/2026:05:00:00 +0000", ip="10.9.9.9")])   # ยังไม่ได้สรุป
+        days, _ = sa.delete_old_raw(self.db, "2026-11-01")
+        self.assertEqual(days, 2)
+        left = [r[0] for r in self.db.execute("SELECT DISTINCT day FROM SearchEvent ORDER BY day")]
+        self.assertEqual(left, ["2026-10-03", "2026-11-15"])
+        after = snapshot(self.db)
+        self.assertEqual([r for r in after["du"] if r[0] < "2026-10-03"], [r for r in before["du"] if r[0] < "2026-10-03"])
+        aggregate_all(self.db)                                   # เดือน ต.ค. สรุปใหม่ได้โดยไม่มี raw ของ 1-2 ต.ค.
+        mu = [r for r in snapshot(self.db)["mu"] if r[0] == "2026-10" and r[1] == "ip:171.100.1.2"][0]
+        self.assertEqual(mu[3], 3)
+        self.assertIn("2026-10-01", sa.finalized_days(self.db))
+
+    def test_mismatch_not_deleted(self):
+        sa.insert_events(self.db, seed_events())
+        self.db.execute("""CREATE TRIGGER bad AFTER INSERT ON DailyCategorySummary BEGIN
+            UPDATE DailyCategorySummary SET total = total + 1 WHERE day = NEW.day AND category = NEW.category; END""")
+        with self.assertRaises(ValueError):
+            sa.aggregate_day(self.db, "2026-10-01")
+        self.assertEqual(sa.delete_old_raw(self.db, "2026-12-01")[1], 0)
+
+
+@unittest.skipIf(sa is None, f"ไม่มีไลบรารี: {SKIP}")
+class Reader(unittest.TestCase):
+    def collect(self, path, cp):
+        notes, lines, last = [], [], cp
+        for ls, inode, end in sa.read_increment(path, cp, 2, notes):
+            lines += ls
+            last = {"inode": inode, "offset": end}
+        return lines, last, notes
+
+    def test_offset_rotate_truncate(self):
+        d = tempfile.mkdtemp()
+        try:
+            f = os.path.join(d, "access.log")
+            with open(f, "w") as fh:
+                fh.write("a\nb\nc\npart")
+            lines, cp, _ = self.collect(f, None)
+            self.assertEqual(lines, ["a", "b", "c"])
+            with open(f, "a") as fh:
+                fh.write("ial\nd\n")
+            lines, cp, _ = self.collect(f, cp)
+            self.assertEqual(lines, ["partial", "d"])
+            with open(f, "w") as fh:                                  # truncate (inode เดิม)
+                fh.write("x\n")
+            lines, cp, _ = self.collect(f, cp)
+            self.assertEqual(lines, ["x"])
+            with open(f, "a") as fh:
+                fh.write("y\n")
+            os.rename(f, f + ".1")                                    # rotate
+            with open(f, "w") as fh:
+                fh.write("z\n")
+            lines, cp, _ = self.collect(f, cp)
+            self.assertEqual(lines, ["y", "z"])
+            lines, cp, _ = self.collect(f, cp)
+            self.assertEqual(lines, [])
+            _, _, notes = self.collect(os.path.join(d, "none.log"), None)
+            self.assertEqual(notes[0][0], "warn")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+
+@unittest.skipIf(sa is None, f"ไม่มีไลบรารี: {SKIP}")
+class SyncRound(unittest.TestCase):
+    """sync() ทั้งรอบ: อ่านไฟล์จริงผ่าน path ของเครื่อง -> สถิติ · อ่านซ้ำไม่นับซ้ำ · ต่อท้ายไฟล์ -> เพิ่มเฉพาะใหม่"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.host = os.path.join(self.tmp, "host")
+        os.makedirs(os.path.join(self.host, "saknarin", "log"))
+        self.old = (sa.HOST_ROOT, sa.MOUNT_ROOT)
+        sa.HOST_ROOT, sa.MOUNT_ROOT = "/home", self.host
+        self.file = os.path.join(self.host, "saknarin", "log", "intellex_access.log")
+        self.cfg = {"search_analytics": {"retention_days": 30,
+                                         "sources": [{"name": "intellex", "path": "/home/saknarin/log/intellex_access.log"}]}}
+        self.db = sa.connect(os.path.join(self.tmp, "a.db"))
+
+    def tearDown(self):
+        sa.HOST_ROOT, sa.MOUNT_ROOT = self.old
+        self.db.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_sync(self):
+        return sa.sync("test", config=self.cfg, db=self.db, today="2026-11-24", log=lambda *_: None)
+
+    def test_full_round(self):
+        with open(self.file, "w") as f:
+            f.write("\n".join([line(), line(uri="/api/user/quota"), line(status=500, t="24/Nov/2026:04:29:00 +0000"),
+                               line(t="01/Jan/2026:01:00:00 +0000"), "garbage"]) + "\n")
+        r = self.run_sync()
+        self.assertEqual((r["status"], r["added"]), ("SUCCESS", 3))
+        # มกราคมเก่ากว่า 30 วัน -> raw ถูกลบ แต่สถิติยังอยู่
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM SearchEvent").fetchone()[0], 2)
+        self.assertEqual(self.db.execute("SELECT SUM(total) FROM MonthlyUserSummary WHERE month='2026-01'").fetchone()[0], 1)
+        self.assertEqual(self.run_sync()["added"], 0)                     # อ่านซ้ำ: ไม่มีอะไรใหม่
+        with open(self.file, "a") as f:
+            f.write(line(ip="1.1.1.1", t="24/Nov/2026:05:00:00 +0000") + "\n")
+        self.assertEqual(self.run_sync()["added"], 1)
+        tot = self.db.execute("SELECT SUM(total) FROM DailyCategorySummary WHERE day='2026-11-24'").fetchone()[0]
+        self.assertEqual(tot, 3)
+        # ไฟล์ถูกคัดลอกมาใหม่ทั้งไฟล์ (inode ใหม่) -> ไม่นับซ้ำ และ มกราคม (ลบ raw แล้ว) ไม่ถูกนับเพิ่ม
+        tmp = self.file + ".new"
+        shutil.copy(self.file, tmp)
+        os.replace(tmp, self.file)
+        self.assertEqual(self.run_sync()["added"], 0)
+        self.assertEqual(self.db.execute("SELECT SUM(total) FROM MonthlyUserSummary WHERE month='2026-01'").fetchone()[0], 1)
+        run = self.db.execute("SELECT status FROM SearchSyncRun ORDER BY id DESC LIMIT 1").fetchone()[0]
+        self.assertEqual(run, "SUCCESS")
+
+    def test_outside_root_and_missing(self):
+        self.cfg["search_analytics"]["sources"] = [{"name": "x", "path": "/etc/passwd"},
+                                                    {"name": "y", "path": "/home/saknarin/log/none.log"}]
+        r = self.run_sync()
+        self.assertEqual(r["status"], "SUCCESS")
+        msg = " ".join(m for _, m in r["notes"])
+        self.assertIn("นอกโฟลเดอร์", msg)
+        self.assertIn("ไม่พบไฟล์", msg)
+        self.assertIsNone(sa.host_to_container("/home/../etc/passwd"))
+
+
+if __name__ == "__main__":
+    unittest.main()

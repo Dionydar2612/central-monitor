@@ -1125,6 +1125,63 @@ class Backend(unittest.TestCase):
         self.assertTrue(u.verify_password("secret-pass", h))
         self.assertFalse(u.verify_password("wrong", h))
 
+    def test_user_analytics(self):
+        """User Analytics: admin เท่านั้น · อ่านสถิติจาก DB ที่ puller เขียน · เลือกไฟล์ใต้ root · ตั้งค่า · ซิงก์ · CSV"""
+        sys.path.insert(0, os.path.join(ROOT, "start_push_log", "puller"))
+        import search_analytics as sa
+        import analytics_service as svc
+        host = os.path.join(self.tmp, "host")
+        os.makedirs(os.path.join(host, "saknarin", "log"), exist_ok=True)
+        log = os.path.join(host, "saknarin", "log", "intellex_access.log")
+        ua = '"https://intellex.thaiquest.com/find" "Mozilla/5.0 (Windows NT 10.0) Chrome/143.0"'
+        with open(log, "w") as f:
+            f.write(f'171.100.1.2 - - [24/Nov/2026:04:28:37 +0000] "GET /api/company/search-juristicpersoninfo?q=GMM HTTP/1.1" 200 1378 {ua}\n'
+                    f'10.0.0.9 - - [24/Nov/2026:04:30:00 +0000] "GET /api/news/search?q=%3DSUM(1) HTTP/1.1" 500 865 {ua}\n')
+        old = (sa.HOST_ROOT, sa.MOUNT_ROOT, svc.HOST_ROOT, svc.MOUNT_ROOT)
+        sa.HOST_ROOT = svc.HOST_ROOT = "/home"
+        sa.MOUNT_ROOT = svc.MOUNT_ROOT = host
+        try:
+            db = sa.connect(svc.DB_FILE)
+            r = sa.sync("test", config={"search_analytics": {"sources": [{"name": "i", "path": "/home/saknarin/log/intellex_access.log"}]}},
+                        db=db, today="2026-11-24", log=lambda *_: None)
+            db.close()
+            self.assertEqual(r["added"], 2)
+            c = self.c
+            self.c.post("/api/logout")
+            self.assertEqual(c.get("/api/analytics/overview").status_code, 401)
+            self.assertEqual(self.login("admin", "rootpass"), 200)
+            c.post("/api/users", json={"username": "op-an", "password": "password1", "role": "operator"})
+            self.assertEqual(self.login("op-an", "password1"), 200)
+            for url in ("/api/analytics/overview", "/api/analytics/users", "/api/analytics/settings", "/api/analytics/export/users"):
+                self.assertEqual(c.get(url).status_code, 403, url)
+            self.assertIn(c.get("/analytics").status_code, (302, 403))   # หน้าเว็บ: ส่งกลับหน้าแรก
+            self.assertEqual(self.login("admin", "rootpass"), 200)
+            ov = c.get("/api/analytics/overview").json
+            self.assertEqual(ov["range"]["to"], "2026-11-24")          # ช่วงเริ่มต้น = วันล่าสุดที่มีข้อมูล
+            self.assertEqual((ov["totals"]["total"], ov["totals"]["activeUsers"], ov["totals"]["failed"]), (2, 2, 1))
+            self.assertTrue(ov["topUsers"][0]["name"].startswith("IP "))
+            u = c.get("/api/analytics/users").json
+            self.assertEqual(u["totalRows"], 2)
+            self.assertEqual(c.get(f"/api/analytics/user?key={u['rows'][0]['userKey']}").status_code, 200)
+            self.assertEqual(c.get("/api/analytics/user?key=ip:9.9.9.9").status_code, 404)
+            self.assertEqual(c.get("/api/analytics/users?from=bad").status_code, 400)
+            self.assertEqual(c.get("/api/analytics/monthly").json[0]["month"], "2026-11")
+            b = c.get("/api/analytics/browse?path=/home/saknarin/log").json
+            self.assertEqual([f["name"] for f in b["files"]], ["intellex_access.log"])
+            self.assertEqual(c.get("/api/analytics/browse?path=/etc").json["path"], "/home")
+            self.assertEqual(c.put("/api/analytics/settings", json={"sources": [{"path": "/etc/passwd"}]}).status_code, 400)
+            r = c.put("/api/analytics/settings", json={"interval_minutes": 30, "retention_days": 14,
+                                                         "sources": [{"name": "intellex", "path": "/home/saknarin/log/intellex_access.log"}]})
+            self.assertEqual(r.status_code, 200, r.json)
+            s = c.get("/api/analytics/settings").json
+            self.assertEqual((s["interval_minutes"], s["retention_days"], s["sources"][0]["ok"]), (30, 14, True))
+            self.assertEqual(c.post("/api/analytics/sync").status_code, 202)
+            self.assertTrue(os.path.exists(svc.REQUEST_FILE))
+            csv = c.get("/api/analytics/export/monthly?month=2026-11").get_data(as_text=True)
+            self.assertIn("'=sum(1)", csv.lower())                     # กัน formula injection
+        finally:
+            sa.HOST_ROOT, sa.MOUNT_ROOT, svc.HOST_ROOT, svc.MOUNT_ROOT = old
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,98 +1,222 @@
-# User Analytics (Deploy Manager > User Analytics)
+# คู่มือ User Analytics (สถิติการค้นหาของผู้ใช้)
 
-สถิติการค้นหาของผู้ใช้แอป Intellex จาก **Nginx access log** ที่ส่งมาไว้บนเครื่อง central
-เปิดได้เฉพาะ **ADMIN** ของ Deploy Manager (ตรวจสิทธิ์ที่ backend ทุก endpoint)
+หน้า **Settings > User Analytics** (`/analytics`) ของ Central Monitor สรุปว่าผู้ใช้แอป Intellex ค้นหาอะไร
+บ่อยแค่ไหน สำเร็จหรือไม่ และเปลี่ยนไปอย่างไรในแต่ละวัน / เดือน โดยอ่านจาก **Nginx access log** ที่ส่งมาไว้บนเครื่อง central
 
-## ภาพรวมการทำงาน
+- เปิดได้เฉพาะผู้ใช้ role **admin** ของ Central Monitor (ตรวจสิทธิ์ที่ backend ทุก API ไม่ใช่แค่ซ่อนปุ่ม)
+- ข้อมูลดิบ (การค้นหาแต่ละครั้ง) เก็บ **30 วัน** · สถิติรายวัน / รายเดือน **เก็บถาวร**
+- อ่าน log แบบ **อ่านอย่างเดียว** ไม่แก้ไข / ไม่ลบไฟล์ log
+
+---
+
+## 1. เริ่มใช้งาน (ครั้งแรก)
+
+1. ตรวจว่าไฟล์ log อยู่ใต้โฟลเดอร์ `/home` ของเครื่อง central (เช่น `/home/saknarin/log/intellex_access.log`)
+   ถ้าอยู่ที่อื่น ให้ตั้ง `CENTRAL_LOG_ROOT=/โฟลเดอร์ที่ครอบไฟล์ไว้` ใน `docker/.env`
+2. `cm-update --rebuild`
+3. เปิด **Settings > User Analytics** > แท็บ **ตั้งค่า** > **เลือกไฟล์...** > คลิกไฟล์ log > **บันทึก**
+4. กด **ซิงก์ตอนนี้** (แถบด้านบน) รอบแรกอ่านทั้งไฟล์ (~800 MB ใช้หลายนาที) แถบจะแสดงจำนวนบรรทัดและ % ที่อ่านแล้ว
+5. หลังจากนั้นระบบซิงก์เองทุก 60 นาที (เปลี่ยนได้ในแท็บตั้งค่า)
+
+---
+
+## 2. หน้าจอ
+
+| แท็บ | แสดงอะไร |
+|---|---|
+| แถบสถานะ (บนสุด) | ซิงก์สำเร็จล่าสุด · รอบถัดไป · กำลังซิงก์ (%) · ช่วงข้อมูลที่มี · คำเตือนเมื่อข้อมูลไม่เป็นปัจจุบัน · ปุ่ม **ซิงก์ตอนนี้** |
+| **ภาพรวม** | การค้นหาทั้งหมด · ผู้ใช้ · สำเร็จ / Error / ถูกปฏิเสธ · Autocomplete · กราฟรายวันแยกสถานะ · กราฟรายเดือน · การเรียก API แยกหมวด · ผู้ใช้ที่ค้นหามากสุด · คำค้นยอดนิยม |
+| **ผู้ใช้** | ตารางผู้ใช้ ค้นหา (IP) · เรียงตาม ค้นหามากสุด / ใช้งานหลายวัน / ล่าสุด / Error · แบ่งหน้า · **Export CSV** · คลิกแถว = รายละเอียด |
+| รายละเอียดผู้ใช้ | สถิติในช่วงที่เลือก · กราฟรายวัน / รายเดือน · คำค้นที่ใช้บ่อย · ประวัติการค้นหา (เฉพาะช่วงที่ยังเก็บข้อมูลดิบ) · browser / OS |
+| **รายเดือน** | ทุกเดือน + เทียบเดือนก่อน · คลิกเดือน = รายวันในเดือน / หมวด / คำค้นยอดนิยม / ผู้ใช้ · **Export รายงานเดือน (CSV)** |
+| **ตั้งค่า** | ไฟล์ log (เลือกจาก path / พิมพ์เอง ได้หลายไฟล์) · ซิงก์อัตโนมัติ เปิด/ปิด · ซิงก์ทุกกี่นาที · เก็บข้อมูลดิบกี่วัน |
+
+ช่วงวันที่: 7 วัน / 30 วัน / 90 วัน / 1 ปี หรือเลือกเอง · ค่าเริ่มต้น = 30 วันล่าสุด **ที่มีข้อมูล** (log อาจไม่ได้อัปเดตถึงวันนี้)
+
+---
+
+## 3. ตัวเลขแต่ละตัวมาจากไหน (อ่านก่อนใช้ตัวเลข)
+
+### 3.1 "การค้นหา" 1 ครั้ง
+แอป Intellex ค้นหา 1 ครั้งในหน้า `/find` = เรียก API **หลายตัวพร้อมกัน** ด้วยคำเดียวกัน (บริษัท + บุคคล + จัดซื้อ + ข่าว)
+ระบบจึงรวมเป็น **1 การค้นหา** เมื่อเป็น *IP เดียวกัน + คำค้นเดียวกัน + ภายใน 10 วินาทีจาก call แรก*
+(จาก log ตัวอย่าง: 161 call = 58 การค้นหา)
+
+- หมวดของการค้นหา = หมวดที่ค้นพร้อมกัน: ครบ 4 หมวด = **ค้นหารวม** · น้อยกว่านั้นแสดงเป็น `บริษัท + บุคคล` เป็นต้น
+- **การเรียก API แยกหมวด** (กราฟในภาพรวม / รายเดือน) ยังนับ **ต่อ call** เพื่อดูว่า API ไหน error
+
+### 3.2 endpoint ที่นับ
+
+| หมวด | endpoint (คำค้นจาก parameter) | นับเป็น |
+|---|---|---|
+| บริษัท | `/api/company/search-juristicpersoninfo` (`q`) | การค้นหา |
+| บุคคล | `/api/people/search-personinfo` (`q`) | การค้นหา |
+| จัดซื้อจัดจ้าง | `/api/procurement/search` (`q`) | การค้นหา |
+| ข่าว | `/api/news/search` (`q`) | การค้นหา |
+| Sales leads | `/api/sales-leads/search` (`q`) | การค้นหา |
+| Autocomplete บริษัท / บุคคล | `/api/company/search-suggest` (`q`) · `/api/people/search-suggest` (`name`) | Autocomplete (ระหว่างพิมพ์ นับแยก ไม่รวมในยอดค้นหา ไม่เก็บเป็นคำค้น) |
+
+request อื่นทั้งหมด (หน้าเว็บ / รูป / API อื่น) **ไม่ถูกนับ** · เพิ่ม endpoint ได้ใน `config/puller.yaml` หัวข้อ `search_analytics.endpoints`
+
+### 3.3 ผู้ใช้ = ประมาณการจาก IP
+log ไม่มีข้อมูลว่าใคร login → นับผู้ใช้ตาม **IP** และติดป้าย **ประมาณการจาก IP** ทุกที่
+- หลายคนที่ออกเน็ตผ่าน IP เดียวกัน (NAT / proxy บริษัท) = นับเป็นคนเดียว
+- คนเดียวเปลี่ยน IP (มือถือ / Wi-Fi) = นับเป็นหลายคน
+- ในตารางแสดง IP แบบปิดบางส่วน (`171.100.x.x`) · หน้ารายละเอียดแสดงเต็ม (admin เท่านั้น)
+
+### 3.4 สถานะ
+log ไม่มีจำนวนผลลัพธ์ → แยก "เจอ" กับ "ไม่เจอ" ไม่ได้
+
+| สถานะ | มาจาก |
+|---|---|
+| **สำเร็จ** | HTTP 2xx / 304 (ระบบตอบสำเร็จ ไม่ทราบว่ามีผลกี่รายการ) |
+| **Error** | HTTP 5xx และ 4xx อื่น ๆ |
+| **ถูกปฏิเสธ** | HTTP 401 / 403 / 429 (เช่น โควตาหมด / ไม่มีสิทธิ์) |
+| ไม่พบผล | ยังไม่มีข้อมูล (ดูข้อ 8) |
+
+สถานะของ "การค้นหา" ที่รวมหลาย call = สถานะที่แย่ที่สุด (มี call ใด error = Error)
+
+### 3.5 อื่น ๆ
+- วัน / เดือน ตามเวลาไทย (log เป็น UTC +0000)
+- คำค้นรวมกันเมื่อต่างกันแค่ช่องว่าง / ตัวพิมพ์ใหญ่-เล็ก (`GMM  Grammy` = `gmm grammy`) · ไม่ตัดคำ ไม่รวมคำที่ต่างกันจริง (`ปตท` ≠ `ปตท.`)
+- `jid` (เลขทะเบียนนิติบุคคล 13 หลัก) เก็บในข้อมูลดิบเท่านั้น ไม่แสดงในหน้าเว็บ
+
+---
+
+## 4. สถาปัตยกรรม
 
 ```
-แอป Intellex (nginx) --ส่ง log--> เครื่อง central: <SEARCH_LOG_HOST_DIR>/intellex_access.log
-                                        │ mount อ่านอย่างเดียว -> /search-logs
-                                        ▼
-central-deploy-manager (ทุก SEARCH_SYNC_INTERVAL_MINUTES นาที หรือกด "ซิงก์ตอนนี้")
-  1. อ่านไฟล์ต่อจาก checkpoint (inode + byte offset) ไม่อ่านทั้งไฟล์ซ้ำ
-  2. คัดเฉพาะ endpoint ค้นหา -> แยกส่วน -> SearchEvent (raw)      กันซ้ำด้วย sha1 ของบรรทัด
-  3. สรุปรายวันจาก raw (ลบของวันนั้นแล้วคำนวณใหม่ -> รันซ้ำไม่นับซ้ำ) + ตรวจว่ายอดตรงกับ raw
-  4. สรุปรายเดือนจากตารางรายวัน (ไม่ต้องมี raw)
-  5. ลบ raw ที่เก่ากว่า SEARCH_RAW_RETENTION_DAYS เฉพาะวันที่ตรวจผ่านและสรุปเดือนแล้ว
-  6. หน้าเว็บอ่านจากตารางสรุปเท่านั้น
+ แอป Intellex (nginx) ──ส่ง log──▶ เครื่อง central: /home/saknarin/log/intellex_access.log
+                                          │ mount อ่านอย่างเดียว: CENTRAL_LOG_ROOT (/home) -> /hostfs
+            ┌─────────────────────────────┴──────────────────────────────┐
+            ▼                                                            ▼
+ central-puller  (thread search-analytics)                     central-api  (หน้า /analytics)
+  ทุก interval_minutes หรือเมื่อมีไฟล์คำขอ                        อ่านอย่างเดียว · admin เท่านั้น
+  1 อ่าน log ต่อจาก checkpoint                                    GET /api/analytics/*
+  2 คัด endpoint ค้นหา -> แยกส่วน -> รวมเป็นการค้นหา              PUT /api/analytics/settings ─▶ config/puller.yaml
+  3 บันทึกข้อมูลดิบ (กันซ้ำ)                                       POST /api/analytics/sync ─▶ data/state/search_analytics.request
+  4 สรุปรายวัน + ตรวจยอด                                          GET /api/analytics/browse (เลือกไฟล์ใต้ /hostfs)
+  5 สรุปรายเดือน
+  6 ลบข้อมูลดิบเกิน retention
+            │                                                            ▲
+            └──────────▶  data/state/search_analytics.db (SQLite, WAL) ──┘
 ```
 
-## ข้อมูลจาก log จริง (intellex_access.log)
-
-- รูปแบบ nginx `combined`: `IP - - [เวลา UTC] "GET /api/... HTTP/1.1" status bytes "referer" "user-agent"`
-- **ไม่มีข้อมูลผู้ใช้** -> นับผู้ใช้ตาม IP และแสดงป้าย **ประมาณการจาก IP** ทุกที่
-  (หลายคนหลัง NAT เดียวกันจะรวมเป็นคนเดียว · คนเดียวหลาย IP จะแยกเป็นหลายคน)
-- **ไม่มีจำนวนผลลัพธ์** -> แยก "เจอ" กับ "ไม่เจอ" ไม่ได้: 200 / 304 = **สำเร็จ** (ตอบสำเร็จ ไม่ทราบจำนวนผล) ·
-  5xx และ 4xx อื่น = **Error** · 401 / 403 / 429 = **ถูกปฏิเสธ** (เช่น โควตาหมด)
-- `jid` = เลขทะเบียนนิติบุคคล 13 หลัก (ไม่ใช่รหัสผู้ใช้) เก็บไว้ใน raw เท่านั้น ไม่แสดงในหน้าเว็บ
-
-### endpoint ที่นับ (แก้ได้ด้วย `SEARCH_ENDPOINT_RULES`)
-
-| หมวด | endpoint | ประเภท |
+| ส่วน | ไฟล์ | หน้าที่ |
 |---|---|---|
-| บริษัท | `/api/company/search-juristicpersoninfo` (q) | ค้นหา |
-| บุคคล | `/api/people/search-personinfo` (q) | ค้นหา |
-| จัดซื้อจัดจ้าง | `/api/procurement/search` (q) | ค้นหา |
-| ข่าว | `/api/news/search` (q) | ค้นหา |
-| Sales leads | `/api/sales-leads/search` (q) | ค้นหา |
-| Autocomplete บริษัท / บุคคล | `/api/company/search-suggest` (q) · `/api/people/search-suggest` (name) | ระหว่างพิมพ์ (นับแยก ไม่รวมในยอดค้นหา ไม่เก็บเป็นคำค้น) |
+| ตัวอ่าน / สรุป (เขียน DB คนเดียว) | `start_push_log/puller/search_analytics.py` | อ่าน log · แยกส่วน · รวมการค้นหา · สรุป · retention · บันทึกผลแต่ละรอบ |
+| เริ่ม thread | `start_push_log/puller/puller.py` (`start_search_analytics`) | thread แยก ไม่กระทบการดึง log / metrics |
+| API + ตั้งค่า | `web_dashboard/backend/analytics_service.py` | query สถิติ (อ่านอย่างเดียว) · ตั้งค่า · เลือกไฟล์ · ขอซิงก์ · CSV |
+| เส้นทาง / สิทธิ์ / audit | `web_dashboard/backend/api.py` | `/analytics`, `/api/analytics/*` = admin · บันทึก Activity log |
+| หน้าเว็บ | `web_dashboard/frontend/analytics.html` + `analytics.js` (+ สไตล์ `an-*` ใน `dashboard.css`) | 4 แท็บ + กราฟ SVG (ไม่มี library เพิ่ม) |
+| การ์ดใน Settings | `web_dashboard/frontend/settings.html` | ลิงก์ User Analytics (ซ่อนสำหรับ operator) |
+| Docker | `docker/docker-compose.yml` | mount `CENTRAL_LOG_ROOT` -> `/hostfs:ro` ทั้ง central-puller และ central-api |
+| ทดสอบ | `tests/test_search_analytics.py` · `tests/test_backend.py` (`test_user_analytics`) | ดูข้อ 9 |
 
-### ถ้าต้องการตัวตนจริง / ผลการค้นหาจริงในอนาคต
+ไม่ใช้ OpenSearch: log ปกติของ central ตัดระดับ INFO ทิ้ง (บรรทัด access log ส่วนใหญ่เป็น INFO) และ User Analytics ต้องการตัวนับที่แม่นยำ / รันซ้ำได้ จึงแยกเป็นไฟล์ SQLite ของตัวเอง
 
-ให้แอปหรือ nginx เพิ่มช่องท้ายบรรทัดในรูป `user=<id> results=<จำนวน>` (เช่น nginx log `$upstream_http_x_search_user`
-และ `$upstream_http_x_search_count` ที่แอปส่งมาใน response header) ตัวอ่านรองรับแล้ว:
-มี `user=` -> ผู้ใช้ยืนยันแล้ว (VERIFIED) · `results=0` -> ไม่พบผล
+---
 
-## เปิดใช้
+## 5. ข้อมูลในฐานข้อมูล (`data/state/search_analytics.db`)
 
-1. ใน `docker/.env` ตั้ง `SEARCH_LOG_HOST_DIR=/home/saknarin/log` (โฟลเดอร์ที่มี `intellex_access.log`)
-2. `cm-update --rebuild` (สร้างตารางใหม่ให้เองตอนเริ่ม)
-3. Deploy Manager > User Analytics > **ซิงก์ตอนนี้** (หรือรอรอบอัตโนมัติ 30 วินาทีหลังเริ่ม)
-   รอบแรกอ่านทั้งไฟล์ (~800 MB) ใช้เวลาหลายนาที ระหว่างนั้นแถบด้านบนบอกจำนวนบรรทัดที่อ่านแล้ว
-
-## ตั้งค่า (docker/.env)
-
-| ตัวแปร | ค่าเริ่มต้น | ความหมาย |
+| ตาราง | เก็บอะไร | อายุ |
 |---|---|---|
-| `SEARCH_LOG_HOST_DIR` | `data/search-logs` | โฟลเดอร์ log บนเครื่อง central |
-| `SEARCH_LOG_FILES` | `intellex_access.log` | ชื่อไฟล์ (หลายไฟล์คั่นด้วย ,) |
-| `SEARCH_RAW_RETENTION_DAYS` | 30 | เก็บ raw กี่วัน (สถิติเก็บถาวร) |
-| `SEARCH_SYNC_INTERVAL_MINUTES` | 60 | ซิงก์ทุกกี่นาที (ต่ำสุด 5) |
-| `SEARCH_ANALYTICS_ENABLED` | true | false = ไม่ซิงก์อัตโนมัติ |
-| `SEARCH_ANALYTICS_TIMEZONE` | Asia/Bangkok | ใช้แบ่งวัน / เดือน |
-| `SEARCH_ENDPOINT_RULES` | (ในโค้ด) | JSON `[{"path","category","kind":"search\|suggest","keywordParam"}]` |
+| `SearchEvent` | API call ที่เป็นการค้นหา 1 แถว/บรรทัด log (IP, เวลา, endpoint, คำค้น, status, browser/OS) + `actionId` / `isPrimary` / `actionStatus` / `actionCategories` (การรวมเป็นการค้นหา) | **retention_days** (30) |
+| `DailyUserSummary` | ต่อวัน × ผู้ใช้ × (search / suggest): จำนวน · สำเร็จ · Error · ถูกปฏิเสธ · คำค้นไม่ซ้ำ · ล่าสุด | ถาวร |
+| `DailyUserKeywordSummary` | ต่อวัน × ผู้ใช้ × คำค้น × หมวด | ถาวร |
+| `DailyKeywordSummary` | ต่อวัน × คำค้น × หมวด (+ จำนวนผู้ใช้) | ถาวร |
+| `DailyCategorySummary` | ต่อวัน × หมวด: จำนวน call | ถาวร |
+| `MonthlyUserSummary` / `MonthlyKeywordSummary` | รายเดือน (คำนวณจากตารางรายวัน) | ถาวร |
+| `SearchDay` | สถานะต่อวัน: สรุปแล้ว / ตรวจแล้ว / สรุปเดือนแล้ว / ลบข้อมูลดิบแล้ว | ถาวร |
+| `SearchLogCheckpoint` | ต่อไฟล์: inode + ตำแหน่งที่อ่านถึง | ถาวร |
+| `SearchSyncRun` | ทุกรอบซิงก์: เริ่ม / จบ / สถานะ / บรรทัดที่อ่าน / การค้นหาใหม่ / ลบไป / error | ถาวร |
 
-## การกู้คืน / ความทนทาน
+ปริมาณจาก log จริง: ~2.5 ล้านบรรทัดใน 10 เดือน ≈ 1,000 call ค้นหา/วัน → SQLite รองรับสบาย (ข้อมูลดิบ 30 วัน ≈ 30,000 แถว)
 
-- container หยุดกลางรอบ -> รอบนั้นเป็น FAILED รอบถัดไปทำต่อจาก checkpoint (batch ที่บันทึกแล้วไม่หาย ไม่นับซ้ำ)
-- สรุปวันไหนไม่ตรงกับ raw -> rollback วันนั้น รอบถือว่าไม่สำเร็จ และ **ไม่ลบ raw ของวันนั้น**
-- ไฟล์ถูก rotate -> อ่านส่วนที่เหลือของไฟล์เดิม (ถ้ายังไม่ถูกบีบอัด) แล้วอ่านไฟล์ใหม่ · ไฟล์ถูกแทนที่ทั้งไฟล์ ->
-  อ่านใหม่ตั้งแต่ต้น บรรทัดที่เคยนับแล้วถูกข้าม · วันที่ลบ raw ไปแล้วจะไม่รับเหตุการณ์ของวันนั้นอีก (กันนับซ้ำ)
-- ไฟล์ `.gz` ไม่อ่าน: ถ้าไฟล์ถูกบีบอัดก่อนอ่านทัน ส่วนที่ค้างจะไม่ถูกนับ (แถบสถานะแจ้งเตือน)
+---
 
-## ตารางในฐานข้อมูล (SQLite ของ Deploy Manager, migration `20261208090000_search_analytics`)
+## 6. การทำงานของแต่ละรอบ + ความทนทาน
 
-`SearchEvent` (raw) · `DailyUserSummary` · `DailyUserKeywordSummary` · `DailyKeywordSummary` · `DailyCategorySummary` ·
-`MonthlyUserSummary` · `MonthlyKeywordSummary` · `SearchDay` (สถานะต่อวัน) · `SearchLogCheckpoint` · `SearchSyncRun`
+1. **อ่านต่อจากจุดเดิม** (inode + byte offset) ไม่อ่านทั้งไฟล์ซ้ำ · อ่านเฉพาะบรรทัดที่เขียนจบแล้ว (มี `\n`)
+2. **ไฟล์ถูก rotate** (เปลี่ยนชื่อเป็น `.1`): อ่านส่วนที่เหลือของไฟล์เดิมให้จบก่อน แล้วอ่านไฟล์ใหม่ตั้งแต่ต้น
+3. **ไฟล์ถูกแทนที่ / คัดลอกมาใหม่ทั้งไฟล์**: อ่านใหม่ตั้งแต่ต้น บรรทัดที่เคยนับแล้วถูกข้าม (กันซ้ำด้วย hash ของบรรทัด)
+4. **ไฟล์เล็กลง** (truncate): อ่านใหม่ตั้งแต่ต้น
+5. บันทึกทีละ 20,000 บรรทัด: ข้อมูล + ตำแหน่งที่อ่านถึง ใน transaction เดียว → container หยุดกลางคัน รอบถัดไปทำต่อจุดเดิม ไม่หาย ไม่นับซ้ำ
+6. **สรุปวัน** = ลบสรุปของวันนั้นแล้วคำนวณใหม่จากข้อมูลดิบทั้งวัน (รันซ้ำกี่ครั้งผลเท่าเดิม) แล้ว **ตรวจยอด** ว่าตรงกับข้อมูลดิบ
+   ไม่ตรง → ยกเลิกเฉพาะวันนั้น รอบเป็น FAILED และ **ไม่ลบข้อมูลดิบของวันนั้น**
+7. **สรุปเดือน** คำนวณจากตารางรายวัน (ไม่ต้องมีข้อมูลดิบ)
+8. **ลบข้อมูลดิบ** ที่เก่ากว่า retention เฉพาะวันที่ตรวจยอดผ่าน และสรุปเดือนหลังจากนั้นแล้ว · สถิติไม่ถูกแตะ
+9. วันที่ลบข้อมูลดิบไปแล้วจะไม่รับบรรทัดของวันนั้นอีก (กันนับซ้ำเมื่อไฟล์เก่าถูกอ่านซ้ำ)
 
-ปริมาณจาก log จริง: ~2.5 ล้านบรรทัดใน 10 เดือน ค้นหา ~500 ครั้ง/วัน (รวม autocomplete ~1,000) -> SQLite รับได้สบาย
+ไฟล์ `.gz` ไม่อ่าน: ถ้าไฟล์ถูกบีบอัดก่อนอ่านทัน ส่วนที่ค้างจะไม่ถูกนับ (แถบสถานะแจ้งเตือน)
 
-## API (ADMIN เท่านั้น · ผ่าน `/api` ของพอร์ต 8091)
+---
 
-`GET /analytics/overview?from&to` · `GET /analytics/users?from&to&search&sort&page&pageSize` ·
-`GET /analytics/users/:key` · `/users/:key/keywords` · `/users/:key/history` (raw ช่วง retention) ·
-`GET /analytics/keywords/top` · `GET /analytics/daily` · `GET /analytics/monthly` · `GET /analytics/monthly/:YYYY-MM` ·
-`GET /analytics/sync/status` · `POST /analytics/sync` · `GET /analytics/export/users` · `GET /analytics/export/monthly?month`
-(ซิงก์เอง + export บันทึกใน Audit Log และ Activity log ของ Central)
+## 7. ตั้งค่า
 
-## ทดสอบ
+หน้า **ตั้งค่า** (บันทึกลง `config/puller.yaml` หัวข้อ `search_analytics` · มีผลรอบถัดไปโดยไม่ต้อง restart)
 
-`cd deploy-manager && npm test` (Docker build รันให้ทุกครั้ง): parse / ถอด URL / จัดประเภท endpoint / สถานะ / ตัวตน /
-normalize / เวลาไทย / กันซ้ำ / สรุปวัน-เดือนรันซ้ำได้ / retention ไม่เปลี่ยนสถิติ / สรุปไม่ตรงไม่ลบ / อ่านไฟล์ต่อ-rotate-truncate /
-สิทธิ์ ADMIN / CSV กัน formula injection
+```yaml
+search_analytics:
+  enabled: true              # ซิงก์อัตโนมัติ
+  interval_minutes: 60       # 5-1440
+  retention_days: 30         # 1-365 (ข้อมูลดิบ)
+  timezone: Asia/Bangkok
+  sources:
+    - {name: intellex, path: /home/saknarin/log/intellex_access.log}
+  # endpoints:               # ไม่ใส่ = ตามข้อ 3.2
+  #   - {path: /api/x/search, category: x, kind: search, param: q}
+```
 
-## ย้อนกลับ
+`docker/.env`: `CENTRAL_LOG_ROOT` = โฟลเดอร์บนเครื่องที่ central มองเห็นได้ (ปริยาย `/home`) · ไฟล์ log ต้องอยู่ใต้โฟลเดอร์นี้
+(เปลี่ยนแล้วต้อง `cm-update`) · ปุ่ม **เลือกไฟล์...** แสดงเฉพาะโฟลเดอร์ / ไฟล์ใต้โฟลเดอร์นี้ (ไม่แสดงไฟล์ที่ขึ้นต้นด้วย `.`)
 
-ปิด: `SEARCH_ANALYTICS_ENABLED=false` แล้ว `cm-update` (ตารางยังอยู่ ไม่กระทบส่วนอื่น)
-ถอดออกทั้งหมด: กลับไป commit ก่อนหน้า แล้วลบตารางด้วย SQL `DROP TABLE` ทั้ง 10 ตารางข้างบน (backup volume `central-monitor_deploy-data` ก่อน)
+---
+
+## 8. ถ้าต้องการตัวตนจริง / จำนวนผลจริง
+
+ให้แอป (หรือ nginx) เพิ่มช่องท้ายบรรทัด log รูปแบบ `user=<id> results=<จำนวน>` เช่น ให้แอปส่ง response header
+`X-Search-User` / `X-Search-Count` แล้ว nginx เขียน `user=$upstream_http_x_search_user results=$upstream_http_x_search_count`
+(และ `proxy_hide_header` ไม่ให้ header ถึง browser) · ตัวอ่านรองรับแล้ว:
+`user=` → ผู้ใช้ **ยืนยันแล้ว** แทน IP · `results=0` → **ไม่พบผล**
+
+---
+
+## 9. การทดสอบ
+
+`./scripts/test.sh` (หรือ `./scripts/test.sh docker`)
+
+| ทดสอบ | ไฟล์ |
+|---|---|
+| แยกบรรทัด / ถอด URL ภาษาไทย / นับเฉพาะ endpoint ค้นหา / สถานะ / ตัวตน / normalize / วันตามเวลาไทย | `tests/test_search_analytics.py` (`Parse`) |
+| กันซ้ำ / สรุปวัน-เดือนรันซ้ำผลเท่าเดิม / รวม API หลายตัวเป็นการค้นหาเดียว / retention ไม่เปลี่ยนสถิติ / ตรวจยอดไม่ผ่านไม่ลบ | `Store` |
+| อ่านต่อจาก offset / บรรทัดเขียนไม่จบ / truncate / rotate / ไฟล์หาย | `Reader` |
+| ซิงก์ทั้งรอบจากไฟล์จริง / อ่านซ้ำไม่เพิ่ม / ต่อท้ายไฟล์ / ไฟล์ถูกแทนที่ / path นอก root | `SyncRound` |
+| admin เท่านั้น / operator 403 / อ่านสถิติ / ช่วงวันที่ / เลือกไฟล์ใต้ root / ตั้งค่า / ขอซิงก์ / CSV กัน formula | `tests/test_backend.py` `test_user_analytics` |
+
+---
+
+## 10. แก้ปัญหา
+
+| อาการ | สาเหตุ / วิธีแก้ |
+|---|---|
+| ตั้งค่า: `✗ อยู่นอกโฟลเดอร์ที่ central มองเห็น` | ไฟล์ไม่อยู่ใต้ `CENTRAL_LOG_ROOT` → ตั้งค่าใน `docker/.env` แล้ว `cm-update` |
+| `✗ ไม่พบไฟล์` / `ไม่มีสิทธิ์อ่าน` | path ผิด หรือไฟล์ไม่ให้ user ของ central (uid ใน `HOST_UID`) อ่าน → `chmod o+r` ไฟล์ และ `o+x` ทุกโฟลเดอร์ระหว่างทาง |
+| สถิติไม่ขยับ | ดูแถบสถานะ: ซิงก์ล่าสุด / error · log ใหม่ถูกส่งมาที่ไฟล์เดิมหรือไม่ (ดูขนาด / เวลาแก้ไขในแท็บตั้งค่า) |
+| รอบล่าสุดไม่สำเร็จ | ข้อความ error อยู่ในแถบสถานะ · log ของ container: `docker logs central-puller 2>&1 \| grep ANALYTICS` |
+| ตัวเลขผู้ใช้น้อยกว่าความจริง | ผู้ใช้หลายคนอยู่หลัง IP เดียวกัน (ข้อ 3.3) |
+
+---
+
+## 11. Activity log / ความปลอดภัย
+
+- บันทึกใน **Status & Logs > Activity log**: `analytics.sync` (กดซิงก์) · `analytics.settings` (เปลี่ยนค่า / ไฟล์) · `analytics.export` (ดาวน์โหลด CSV)
+- ไม่เก็บ cookie / token / header ใด ๆ (log ไม่มีอยู่แล้ว) · ไม่แสดง `jid`
+- CSV กัน formula injection (ค่าที่ขึ้นต้นด้วย `= + - @` ถูกใส่ `'` นำหน้า)
+- ตัวเลือกไฟล์ใช้ได้เฉพาะใต้ `CENTRAL_LOG_ROOT` · `..` ถูกปฏิเสธ · mount แบบอ่านอย่างเดียว
+
+## 12. ย้อนกลับ / ปิดใช้
+
+- ปิดการซิงก์: แท็บตั้งค่า เอาติ๊ก **ซิงก์อัตโนมัติ** ออก (หน้าเว็บยังดูสถิติเดิมได้)
+- ล้างข้อมูลทั้งหมด: หยุด central-puller แล้วลบ `data/state/search_analytics.db*` (ไฟล์เดียว ไม่กระทบส่วนอื่น)
+- ถอดฟีเจอร์: กลับไป commit ก่อนหน้า + ลบหัวข้อ `search_analytics` ใน `config/puller.yaml`

@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<!--
+  analytics.html - หน้า User Analytics (admin เท่านั้น)
+    สถิติการค้นหาของผู้ใช้จาก Nginx access log (เช่น intellex_access.log บนเครื่อง central)
+    แท็บ: ภาพรวม · ผู้ใช้ (+ รายละเอียดผู้ใช้) · รายเดือน · ตั้งค่า (เลือกไฟล์ log / รอบซิงก์ / retention)
+    ข้อมูล: GET /api/analytics/* (analytics_service.py) อ่านจาก data/state/search_analytics.db
+            ที่ central-puller (puller/search_analytics.py) สรุปไว้ · คู่มือ docs/USER-ANALYTICS-TH.md
+-->
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Central Monitor - User Analytics</title>
+<link rel="stylesheet" href="/dashboard.css">
+</head>
+<body>
+<div class="wrap an">
+<header>
+<div><b>User Analytics</b><div class="an-sub">สถิติการค้นหาจาก access log</div></div>
+<div class="sbadges" id="sbadges"></div>
+<div class="user"><a class="st-nav" href="/">&larr; Dashboard</a><a class="st-nav" href="/settings">Settings</a><span>Logged in as <b id="currentUsername">...</b></span><button id="logoutButton">Logout</button></div>
+</header>
+
+<section class="card an-sync" id="anSync"><div id="anSyncText">กำลังโหลดสถานะ...</div><button type="button" class="st-btn" id="anSyncBtn">ซิงก์ตอนนี้</button></section>
+
+<nav class="an-tabs" id="anTabs" aria-label="User Analytics">
+<button type="button" data-tab="overview">ภาพรวม</button>
+<button type="button" data-tab="users">ผู้ใช้</button>
+<button type="button" data-tab="monthly">รายเดือน</button>
+<button type="button" data-tab="settings">ตั้งค่า</button>
+</nav>
+
+<div class="an-range" id="anRange" hidden>
+<button type="button" data-d="7">7 วัน</button><button type="button" data-d="30">30 วัน</button><button type="button" data-d="90">90 วัน</button><button type="button" data-d="365">1 ปี</button>
+<input type="date" id="anFrom"><span>ถึง</span><input type="date" id="anTo">
+</div>
+
+<main id="anMain"></main>
+
+<!-- เลือกไฟล์ log (โฟลเดอร์ / ไฟล์ใต้ CENTRAL_LOG_ROOT) -->
+<div class="an-modal" id="anBrowse" hidden>
+<div class="an-modal-box card" role="dialog" aria-modal="true" aria-label="เลือกไฟล์ log">
+<div class="top"><h2>เลือกไฟล์ log</h2><button type="button" class="st-btn sm" id="anBrowseClose">ปิด</button></div>
+<div class="an-crumb" id="anCrumb"></div>
+<div class="an-files" id="anFiles"></div>
+</div>
+</div>
+</div>
+<script src="/badges.js"></script>
+<script src="/popup.js"></script>
+<script src="/analytics.js"></script>
+</body>
+</html>

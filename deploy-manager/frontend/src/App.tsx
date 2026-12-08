@@ -13,7 +13,6 @@ import AuditLogView from './components/AuditLogView';
 import UserManagementView from './components/UserManagementView';
 import Ms365SettingsView from './components/Ms365SettingsView';
 import SystemBackupView from './components/SystemBackupView';
-import AnalyticsView from './components/AnalyticsView';
 import type { LoginResponse } from './api/auth';
 import { centralLink, rememberTargetName } from './api/targets';
 const STORAGE_KEY = 'auth';
@@ -31,8 +30,7 @@ type View =
   | 'audit-log'
   | 'users'
   | 'ms365-settings'
-  | 'system-backup'
-  | 'analytics';
+  | 'system-backup';
 function App() {
   const [auth, setAuth] = useState<LoginResponse | null>(null);
   const [view, setView] = useState<View>(() => {
@@ -76,7 +74,6 @@ function App() {
     ['ssh-key', 'My SSH Key', 'SSH key ของฉันแยกตามเครื่อง', false],
     ['config-files', 'Config Files', 'compose / config ของแต่ละ service', true],
     ['log-folders', 'Log Folders', 'โฟลเดอร์ log ที่ให้ดูได้', true],
-    ['analytics', 'User Analytics', 'สถิติการค้นหาของผู้ใช้ Intellex (จาก access log)', true],
     ['audit-log', 'Audit Log', 'ใครทำอะไร เมื่อไร', true],
     ['users', 'User Management', 'ผู้ใช้และสิทธิ์', true],
     ['ms365-settings', 'MS365 Settings', 'login ด้วย Microsoft 365 / Entra ID', true],
@@ -134,7 +131,6 @@ function App() {
       {view === 'users' && isAdmin && <UserManagementView />}
       {view === 'ms365-settings' && isAdmin && <Ms365SettingsView />}
       {view === 'system-backup' && isAdmin && <SystemBackupView />}
-      {view === 'analytics' && isAdmin && <AnalyticsView />}
       {view === 'hosts' && <HostManagement isAdmin={isAdmin} />}
       {view === 'ssh-key' && <SshKeyManagement />}
     </div>

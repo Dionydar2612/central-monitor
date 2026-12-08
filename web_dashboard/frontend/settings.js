@@ -1289,6 +1289,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (role !== "admin") {                    /* operator: เครื่อง (การแจ้งเตือน + Log) + Custom alert rules */
             document.querySelectorAll("section.card").forEach(c => { if (!["rulesCard", "targetsCard", "formCard"].includes(c.id)) c.hidden = true; });
             $("addBtn").hidden = true;
+            if ($("anLink")) $("anLink").hidden = true;    /* User Analytics = admin เท่านั้น */
             loadTargets(); loadAlerts();
             return;
         }

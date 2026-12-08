@@ -30,7 +30,6 @@
 	"scripts": {
 		"build": "nest build",
 		"start": "nest start",
-		"start:dev": "nest start --watch",
-		"test": "nest build && node --test test/analytics.test.js"
+		"start:dev": "nest start --watch"
 	}
 }

@@ -84,6 +84,8 @@ services:
       - ../data:/data
       # config/puller.yaml (อ่านอย่างเดียว)
       - ../config:/app/config:ro
+      # User Analytics: โฟลเดอร์บนเครื่องที่มี access log (อ่านอย่างเดียว) เลือกไฟล์ได้ในหน้า /analytics
+      - ${CENTRAL_LOG_ROOT:-/home}:/hostfs:ro
     environment:
       TZ: Asia/Bangkok
       CENTRAL_SSH_KEY: /run/keys/central_ed25519
@@ -93,6 +95,7 @@ services:
       CENTRAL_PULLER_TOKEN: ${CENTRAL_SECRET_KEY:-}
       # sensor_monitor.py ถาม Prometheus เพื่อตัดสินสถานะ sensor (ค่าเดียวกับ central-api)
       PROMETHEUS_URL: ${PROMETHEUS_URL:-http://prometheus:9090}
+      CENTRAL_LOG_ROOT_HOST: ${CENTRAL_LOG_ROOT:-/home}
     extra_hosts:
       - "host.docker.internal:host-gateway"   # ใช้ Prometheus บน host ได้ (โหมด external)
     # puller เปิด /metrics ที่พอร์ต 8000 -> ใช้เช็คว่าโปรเซสยังทำงาน
@@ -229,19 +232,10 @@ services:
       # ลิงก์ "เปิดใน Central" จากหน้า Hosts (ว่าง = host เดียวกับ Deploy Manager + CENTRAL_WEB_PORT)
       CENTRAL_PUBLIC_URL: ${CENTRAL_PUBLIC_URL:-}
       CENTRAL_WEB_PORT: ${CENTRAL_WEB_PORT:-8090}
-      # User Analytics: สถิติการค้นหาจาก Nginx access log (โฟลเดอร์บนเครื่อง central -> /search-logs อ่านอย่างเดียว)
-      SEARCH_ANALYTICS_ENABLED: ${SEARCH_ANALYTICS_ENABLED:-true}
-      SEARCH_LOG_DIR: /search-logs
-      SEARCH_LOG_FILES: ${SEARCH_LOG_FILES:-intellex_access.log}
-      SEARCH_RAW_RETENTION_DAYS: ${SEARCH_RAW_RETENTION_DAYS:-30}
-      SEARCH_ANALYTICS_TIMEZONE: ${SEARCH_ANALYTICS_TIMEZONE:-Asia/Bangkok}
-      SEARCH_SYNC_INTERVAL_MINUTES: ${SEARCH_SYNC_INTERVAL_MINUTES:-60}
-      SEARCH_ENDPOINT_RULES: ${SEARCH_ENDPOINT_RULES:-}
       TZ: Asia/Bangkok
     volumes:
       - deploy-data:/data
       - ../keys/central_ed25519:/run/central-key/central_ed25519:ro
-      - ${SEARCH_LOG_HOST_DIR:-../data/search-logs}:/search-logs:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"   # เครื่อง central เอง (WSL) เป็น Host ได้ด้วยชื่อ host.docker.internal
     restart: unless-stopped
@@ -334,6 +328,7 @@ services:
       # ปุ่ม "Load INFO log": ขอ INFO สดผ่าน puller (puller ถือ SSH key) ไม่เก็บลงที่ไหน
       PULLER_URL: ${PULLER_URL:-http://central-puller:8001}
       CENTRAL_PULLER_TOKEN: ${CENTRAL_SECRET_KEY:-}
+      CENTRAL_LOG_ROOT_HOST: ${CENTRAL_LOG_ROOT:-/home}
     extra_hosts:
       - "host.docker.internal:host-gateway"   # ให้ container เรียก Prometheus บน host ได้
     networks:
@@ -358,6 +353,8 @@ services:
       # cm-agent (Windows): ใบรับรองของ central-agent-gw (ใส่ในชุดติดตั้ง) + ไฟล์ Fluent Bit / windows_exporter ที่วางไว้ (ไม่บังคับ)
       - ../keys/agent-tls:/run/agent-tls:ro
       - ../data/agent-bin:/run/agent-bin:ro
+      # User Analytics: เลือกไฟล์ access log ในหน้า /analytics (อ่านอย่างเดียว · โฟลเดอร์เดียวกับ central-puller)
+      - ${CENTRAL_LOG_ROOT:-/home}:/hostfs:ro
     depends_on:
       - opensearch
     healthcheck:

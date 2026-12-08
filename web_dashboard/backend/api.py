@@ -94,6 +94,7 @@ import notify_service
 import alert_rules_service
 import host_details
 import ntp_service
+import analytics_service
 import netsec_service
 import ui_order_service
 from users_service import UserError, role_at_least
@@ -210,6 +211,8 @@ def _required_role(method, path):
         return "admin"                             # ย้ายกลุ่ม (แก้ puller.yaml)
     if path.startswith(("/api/targets", "/api/users", "/api/retention", "/api/alert-settings", "/api/notify-settings", "/api/agent-info")):
         return "admin"
+    if path in ("/analytics", "/analytics.html") or path.startswith("/api/analytics"):
+        return "admin"                             # User Analytics: ประวัติการค้นหาของผู้ใช้ = เฉพาะ admin
     if path.startswith(("/api/checks", "/api/apps", "/api/ntp")):
         return "viewer" if method == "GET" else "admin"
     if path == "/api/info-logs":
@@ -296,7 +299,7 @@ def no_stale_frontend(response):
     กันอาการ "อัปเดตแล้วแต่หน้าเว็บยังเป็นแบบเก่า" ที่ต้องกด Ctrl+F5"""
     if request.method == "GET" and not request.path.startswith("/api/") and "Cache-Control" not in response.headers:
         p = request.path
-        if p in ("/", "/settings", "/events", "/apps", "/sensor", "/network", "/ntp", "/login") or p.endswith((".js", ".css", ".html")):
+        if p in ("/", "/settings", "/events", "/apps", "/sensor", "/network", "/ntp", "/analytics", "/login") or p.endswith((".js", ".css", ".html")):
             response.headers["Cache-Control"] = "no-cache"
     return response
 
@@ -695,6 +698,124 @@ def ntp_delete(name):
 @app.put("/api/ntp/settings")
 def ntp_settings():
     return _ntp_write(lambda: ntp_service.update_settings(_json_body()))
+
+
+# ============================================================
+# User Analytics (/analytics): สถิติการค้นหาจาก Nginx access log · admin เท่านั้น (_required_role)
+# ข้อมูล: data/state/search_analytics.db (puller/search_analytics.py เขียน) · ที่นี่อ่านอย่างเดียว
+# ============================================================
+
+def _analytics(fn):
+    try:
+        out = fn()
+    except analytics_service.ValidationError as e:
+        return jsonify({"errors": e.errors}), 400
+    except (OSError, YAMLError) as e:
+        return _config_error(e)
+    except ValueError:
+        return jsonify({"error": "ค่าที่ส่งมาไม่ถูกต้อง"}), 400
+    return (jsonify(out), 200) if out is not None else (jsonify({"error": "not found"}), 404)
+
+
+@app.get("/analytics")
+def analytics_page():
+    return send_from_directory(STATIC_DIR, "analytics.html")
+
+
+@app.get("/api/analytics/overview")
+def analytics_overview():
+    a = request.args
+    return _analytics(lambda: analytics_service.overview(a.get("from"), a.get("to")))
+
+
+@app.get("/api/analytics/users")
+def analytics_users():
+    a = request.args
+    return _analytics(lambda: analytics_service.users(a.get("from"), a.get("to"), a.get("search", ""), a.get("sort", "total"),
+                                                      a.get("page", 1), a.get("pageSize", 50)))
+
+
+@app.get("/api/analytics/user")
+def analytics_user():
+    """?key=ip:1.2.3.4&from&to  (key อยู่ใน query เพราะมี : และ . )"""
+    a = request.args
+    return _analytics(lambda: analytics_service.user_detail(a.get("key", ""), a.get("from"), a.get("to")))
+
+
+@app.get("/api/analytics/user/history")
+def analytics_user_history():
+    a = request.args
+    return _analytics(lambda: analytics_service.user_history(a.get("key", ""), a.get("page", 1), a.get("pageSize", 50), a.get("kind", "search")))
+
+
+@app.get("/api/analytics/keywords/top")
+def analytics_keywords():
+    a = request.args
+    return _analytics(lambda: analytics_service.top_keywords(a.get("from"), a.get("to"), a.get("category"), a.get("limit", 20)))
+
+
+@app.get("/api/analytics/monthly")
+def analytics_months():
+    return _analytics(analytics_service.month_list)
+
+
+@app.get("/api/analytics/monthly/<month>")
+def analytics_month(month):
+    a = request.args
+    return _analytics(lambda: analytics_service.month_detail(month, a.get("page", 1), a.get("pageSize", 50)))
+
+
+@app.get("/api/analytics/sync")
+def analytics_sync_status():
+    return _analytics(analytics_service.sync_status)
+
+
+@app.post("/api/analytics/sync")
+def analytics_sync():
+    ok, msg = analytics_service.request_sync(session.get("username", ""))
+    audit("analytics.sync", ok=ok, details={"message": msg})
+    return jsonify({"ok": ok, "message": msg}), (202 if ok else 409)
+
+
+@app.get("/api/analytics/settings")
+def analytics_settings():
+    return _analytics(analytics_service.get_settings)
+
+
+@app.put("/api/analytics/settings")
+def analytics_settings_save():
+    body = _json_body()
+    if body is None:
+        return jsonify({"error": "ต้องส่งเป็น JSON"}), 400
+    r = _analytics(lambda: analytics_service.update_settings(body))
+    audit("analytics.settings", ok=r[1] == 200,
+          details={k: body.get(k) for k in ("enabled", "interval_minutes", "retention_days") if k in body}
+          | ({"sources": [s.get("path") for s in body.get("sources") or [] if isinstance(s, dict)]} if "sources" in body else {}))
+    return r
+
+
+@app.get("/api/analytics/browse")
+def analytics_browse():
+    return _analytics(lambda: analytics_service.browse(request.args.get("path")))
+
+
+@app.get("/api/analytics/export/<kind>")
+def analytics_export(kind):
+    from flask import Response
+    a = request.args
+    try:
+        if kind == "users":
+            name, body = analytics_service.export_users(a.get("from"), a.get("to"))
+        elif kind == "monthly":
+            name, body = analytics_service.export_month(a.get("month", ""))
+        else:
+            return jsonify({"error": "not found"}), 404
+    except analytics_service.ValidationError as e:
+        return jsonify({"errors": e.errors}), 400
+    if not name:
+        return jsonify({"error": "not found"}), 404
+    audit("analytics.export", target=name, details={"kind": kind})
+    return Response(body, mimetype="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @app.get("/apps")

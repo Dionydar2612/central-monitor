@@ -1,3 +1,12 @@
+# เปลี่ยน (8 ธ.ค. 2026): User Analytics ย้ายจาก Deploy Manager มาอยู่ใน Central Monitor
+- การ์ด **User Analytics** ในหน้า Settings (ข้าง Apps & Web / Network & Security / NTP) -> หน้า /analytics (admin เท่านั้น · login ของ Central)
+- เลือกไฟล์ log จาก path ได้ในแท็บ ตั้งค่า (ปุ่ม เลือกไฟล์... แสดงโฟลเดอร์ใต้ CENTRAL_LOG_ROOT ค่าเริ่มต้น /home) · ได้หลายไฟล์ · ตั้งรอบซิงก์ / retention ได้
+- central-puller อ่าน log + สรุป (thread search-analytics) -> data/state/search_analytics.db · central-api อ่านอย่างเดียว
+- การค้นหา 1 ครั้งที่ยิง API หลายหมวดพร้อมกัน (หน้า /find) นับเป็น 1 (เดิมนับทุก call -> เกินจริง ~3 เท่า)
+- Deploy Manager: เอาเมนู / ตาราง User Analytics ออก (migration ลบตาราง) · คู่มือใหม่ docs/USER-ANALYTICS-TH.md
+
+---
+
 # เพิ่มเติม (8 ธ.ค. 2026): User Analytics ใน Deploy Manager - สถิติการค้นหาจาก Nginx access log
 - เมนู User Analytics (ADMIN): ภาพรวม / ผู้ใช้ / รายละเอียดผู้ใช้ / รายเดือน + สถานะการซิงก์ + Export CSV
 - อ่าน intellex_access.log บนเครื่อง central ต่อจาก checkpoint ทุกชั่วโมง · raw เก็บ 30 วัน · สถิติรายวัน / รายเดือนเก็บถาวร
