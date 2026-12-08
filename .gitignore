@@ -29,3 +29,6 @@ win-poc-*.json
 win-poc-*.jsonl
 win-poc-*.json.tmp
 agent/windows/logs/
+
+# ตัวอย่าง log จริงสำหรับออกแบบ User Analytics (มีข้อมูลจริง ห้าม commit)
+_analytics-sample/
