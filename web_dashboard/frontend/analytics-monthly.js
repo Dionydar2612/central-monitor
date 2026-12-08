@@ -1,6 +1,6 @@
 /*
   analytics-monthly.js - แท็บ "รายเดือน" ของ User Analytics (สรุปประจำเดือน ดูย้อนหลัง)
-    เดือนเดียว : ตัวเลขหลัก 4 ตัว (เทียบเดือนก่อน) + ผู้ใช้ Top 10 + บริษัท Top 10 + ตารางสรุปทุกเดือน (คลิก = เปิดเดือนนั้น)
+    เดือนเดียว : ตัวเลขหลัก 3 ตัว (เทียบเดือนก่อน) + ผู้ใช้ Top 10 + บริษัท Top 10 + ตารางสรุปทุกเดือน (คลิก = เปิดเดือนนั้น)
     เทียบเดือน : ตารางตัวชี้วัด + Top 5 ของแต่ละเดือน
     ทั้งหมด    : ตัวเลขหลัก + กราฟปริมาณรายเดือน + Top 10
     ดูทั้งหมด  : ตารางอันดับเต็ม (ผู้ใช้ / บริษัท) เรียง / ค้นหา / แบ่งหน้า / CSV · หน้าบริษัท (JID)
@@ -87,7 +87,6 @@ function mainKpis(k, prev) {
         { label: "การค้นหา", value: fmt(k.total), sub: sub("total") },
         { label: "ผู้ใช้", value: fmt(k.activeUsers), sub: sub("activeUsers") },
         { label: "บริษัท (ไม่ซ้ำ)", value: fmt(k.uniqueCompanies), sub: sub("uniqueCompanies") },
-        { label: "อัตราสำเร็จ", value: pct(k.successRate), sub: sub("successRate", true), tone: k.failed ? "" : "ok" },
     ]);
 }
 function topTwo(users, companies) {
@@ -132,9 +131,9 @@ async function viewMonth() {
     const head = `<div class="an-head"><h2>สรุปเดือน${esc(monthLong(d.month))}</h2>${incompleteTag(d)}`
         + `<button type="button" class="st-btn sm an-right" id="miSumCsv">Export CSV</button></div>`;
     const body = !k.total ? `<p class="an-note">ไม่มีการค้นหาในเดือนนี้</p>` : topTwo(d.topUsers, d.topCompanies);
-    const hist = `<div class="tblw"><table><thead><tr><th>เดือน</th><th class="num">การค้นหา</th><th class="num">ผู้ใช้</th><th class="num">บริษัท</th><th class="num">อัตราสำเร็จ</th><th>ผู้ใช้อันดับ 1</th><th>บริษัทอันดับ 1</th></tr></thead><tbody>`
+    const hist = `<div class="tblw"><table><thead><tr><th>เดือน</th><th class="num">การค้นหา</th><th class="num">ผู้ใช้</th><th class="num">บริษัท</th><th>ผู้ใช้อันดับ 1</th><th>บริษัทอันดับ 1</th></tr></thead><tbody>`
         + list.map(m => `<tr class="an-click${m.month === d.month ? " sel" : ""}" data-gomonth="${m.month}"><td><b>${monthName(m.month)}</b>${m.complete ? "" : " *"}</td>`
-            + `<td class="num">${fmt(m.kpis.total)}</td><td class="num">${fmt(m.kpis.activeUsers)}</td><td class="num">${fmt(m.kpis.uniqueCompanies)}</td><td class="num">${pct(m.kpis.successRate)}</td>`
+            + `<td class="num">${fmt(m.kpis.total)}</td><td class="num">${fmt(m.kpis.activeUsers)}</td><td class="num">${fmt(m.kpis.uniqueCompanies)}</td>`
             + `<td>${m.topUser ? `${esc(m.topUser.name)} <small class="an-mut">${fmt(m.topUser.total)}</small>` : "-"}</td>`
             + `<td>${m.topCompany ? `${esc(m.topCompany.name)} <small class="an-mut">${fmt(m.topCompany.total)}</small>` : "-"}</td></tr>`).join("")
         + `</tbody></table></div>`;
@@ -153,7 +152,7 @@ async function viewAll(p) {
 /* ---------- เทียบหลายเดือน ---------- */
 async function viewCompare() {
     const ms = (await api("GET", `/api/analytics/compare?months=${MI.months.join(",")}`)).months;
-    const ROWS = [["total", "การค้นหา"], ["activeUsers", "ผู้ใช้"], ["uniqueCompanies", "บริษัท (ไม่ซ้ำ)"], ["failed", "Error"], ["successRate", "อัตราสำเร็จ"]];
+    const ROWS = [["total", "การค้นหา"], ["activeUsers", "ผู้ใช้"], ["uniqueCompanies", "บริษัท (ไม่ซ้ำ)"], ["failed", "Error"]];
     const table = `<div class="tblw"><table class="an-cmp"><thead><tr><th></th>${ms.map((x, i) => `<th class="num">${monthName(x.month)}${x.complete ? "" : " *"}</th>${i ? `<th class="num an-chg">เปลี่ยนแปลง</th>` : ""}`).join("")}</tr></thead><tbody>`
         + ROWS.map(([key, lab]) => `<tr><td>${lab}</td>${ms.map((x, i) => `<td class="num"><b>${key === "successRate" ? pct(x.kpis[key]) : fmt(x.kpis[key])}</b></td>`
             + (i ? deltaCell(diff(x.kpis[key], ms[i - 1].kpis[key]), key === "successRate", key === "failed") : "")).join("")}</tr>`).join("")
@@ -194,8 +193,7 @@ async function viewCompany() {
         + kpis([
             { label: "การค้นหา", value: fmt(t.total) },
             { label: "ผู้ใช้ (ไม่ซ้ำ)", value: fmt(t.uniqueUsers) },
-            { label: "อัตราสำเร็จ", value: pct(t.successRate) },
-            { label: "ค้นหาล่าสุด", value: dmy((t.lastSearched || "").slice(0, 10)) },
+                        { label: "ค้นหาล่าสุด", value: dmy((t.lastSearched || "").slice(0, 10)) },
         ])
         + `<div class="an-two">${sec("รายเดือน", lines(d.monthly.map(x => monthName(x.month)), [
             { name: "การค้นหา", color: "var(--c1)", values: d.monthly.map(x => x.total) },

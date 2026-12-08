@@ -898,7 +898,7 @@ def export_summary(month):
         return None, None
     k = d["kpis"]
     rows = [["สรุป", "", "การค้นหา", "", k["total"], ""], ["สรุป", "", "ผู้ใช้", "", k["activeUsers"], ""],
-            ["สรุป", "", "บริษัท (ไม่ซ้ำ)", "", k["uniqueCompanies"], ""], ["สรุป", "", "อัตราสำเร็จ (%)", "", k["successRate"] if k["successRate"] is not None else "", ""]]
+            ["สรุป", "", "บริษัท (ไม่ซ้ำ)", "", k["uniqueCompanies"], ""]]
     rows += [["ผู้ใช้", i + 1, u["name"], u["email"] or "", u["total"], u["companies"]] for i, u in enumerate(d["topUsers"])]
     rows += [["บริษัท", i + 1, c["name"], c["jid"], c["total"], c["uniqueUsers"]] for i, c in enumerate(d["topCompanies"])]
     return f"search-summary_{month}.csv", to_csv(["Section", "Rank", "Name", "Email / JID", "Searches", "Companies / Users"], rows)
