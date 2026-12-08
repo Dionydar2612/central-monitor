@@ -229,10 +229,19 @@ services:
       # ลิงก์ "เปิดใน Central" จากหน้า Hosts (ว่าง = host เดียวกับ Deploy Manager + CENTRAL_WEB_PORT)
       CENTRAL_PUBLIC_URL: ${CENTRAL_PUBLIC_URL:-}
       CENTRAL_WEB_PORT: ${CENTRAL_WEB_PORT:-8090}
+      # User Analytics: สถิติการค้นหาจาก Nginx access log (โฟลเดอร์บนเครื่อง central -> /search-logs อ่านอย่างเดียว)
+      SEARCH_ANALYTICS_ENABLED: ${SEARCH_ANALYTICS_ENABLED:-true}
+      SEARCH_LOG_DIR: /search-logs
+      SEARCH_LOG_FILES: ${SEARCH_LOG_FILES:-intellex_access.log}
+      SEARCH_RAW_RETENTION_DAYS: ${SEARCH_RAW_RETENTION_DAYS:-30}
+      SEARCH_ANALYTICS_TIMEZONE: ${SEARCH_ANALYTICS_TIMEZONE:-Asia/Bangkok}
+      SEARCH_SYNC_INTERVAL_MINUTES: ${SEARCH_SYNC_INTERVAL_MINUTES:-60}
+      SEARCH_ENDPOINT_RULES: ${SEARCH_ENDPOINT_RULES:-}
       TZ: Asia/Bangkok
     volumes:
       - deploy-data:/data
       - ../keys/central_ed25519:/run/central-key/central_ed25519:ro
+      - ${SEARCH_LOG_HOST_DIR:-../data/search-logs}:/search-logs:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"   # เครื่อง central เอง (WSL) เป็น Host ได้ด้วยชื่อ host.docker.internal
     restart: unless-stopped

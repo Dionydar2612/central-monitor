@@ -15,6 +15,7 @@ import { BuildProfileModule } from './build-profile/build-profile.module';
 import { ComposeEditorModule } from './compose-editor/compose-editor.module';
 import { LogViewerModule } from './log-viewer/log-viewer.module';
 import { AuditModule } from './audit/audit.module';
+import { AnalyticsModule } from './analytics/analytics.module';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { RolesGuard } from './auth/guards/roles.guard';
 import { UserModule } from './user/user.module';
@@ -36,6 +37,7 @@ import { SystemBackupModule } from './system-backup/system-backup.module';
     ComposeEditorModule,
     LogViewerModule,
     AuditModule,
+    AnalyticsModule,
     UserModule,
     Ms365SettingsModule,
     SystemBackupModule,],

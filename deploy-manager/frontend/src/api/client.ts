@@ -32,6 +32,23 @@ export async function apiFetch(path: string, options: RequestInit = {}) {
   return res.json();
 }
 
+// ดาวน์โหลดไฟล์ (เช่น CSV) ด้วย token เดียวกัน แล้วให้ browser บันทึก
+export async function apiDownload(path: string, filename: string) {
+  const token = getToken();
+  const res = await fetch(`${API_BASE_URL}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  expireSession(res, path);
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(body.message || `Request failed (${res.status})`);
+  }
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 // Separate from apiFetch on purpose: multipart/form-data uploads must NOT
 // have a manual Content-Type set, since the browser needs to generate its
 // own boundary parameter for FormData bodies.

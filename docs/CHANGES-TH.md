@@ -1,3 +1,11 @@
+# เพิ่มเติม (8 ธ.ค. 2026): User Analytics ใน Deploy Manager - สถิติการค้นหาจาก Nginx access log
+- เมนู User Analytics (ADMIN): ภาพรวม / ผู้ใช้ / รายละเอียดผู้ใช้ / รายเดือน + สถานะการซิงก์ + Export CSV
+- อ่าน intellex_access.log บนเครื่อง central ต่อจาก checkpoint ทุกชั่วโมง · raw เก็บ 30 วัน · สถิติรายวัน / รายเดือนเก็บถาวร
+- ผู้ใช้ = ประมาณการจาก IP (log ไม่มี user) · สถานะ = สำเร็จ / Error / ถูกปฏิเสธ (log ไม่มีจำนวนผล) · รองรับ user= / results= ในอนาคต
+- ตั้งค่า SEARCH_LOG_HOST_DIR ใน docker/.env · รายละเอียด docs/USER-ANALYTICS-TH.md
+
+---
+
 # ปรับปรุง (8 ธ.ค. 2026): container น้อยลง 3 ตัว (11 -> 8)
 - buffer-cleaner รวมเข้า central-puller (thread ลบไฟล์ใน data/buffer ทำงานเหมือนเดิม ปิดได้ด้วย CENTRAL_BUFFER_CLEANER=0)
 - Deploy Manager เหลือ container เดียว `central-deploy-manager` (NestJS เสิร์ฟหน้าเว็บเอง ไม่มี nginx แยก) พอร์ต 8091 เดิม

@@ -77,3 +77,49 @@ pre{font-family:ui-monospace,Consolas,monospace;border-radius:8px}
 /* ลิงก์ไปหน้าอื่น / Central Monitor (แบบ .st-nav ของ Central) */
 .st-nav{display:inline-flex;align-items:center;gap:6px;font:500 13px inherit;font-family:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 12px;text-decoration:none}
 .st-nav:hover{border-color:var(--blue)}
+
+/* ---------- User Analytics ---------- */
+.an .an-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.an .an-top h2{margin:0}
+.an-tabs,.an-range{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.an-tabs button,.an-range button{border:0;background:var(--chip);color:var(--mut);font:500 13px inherit;font-family:inherit;padding:7px 14px;border-radius:7px}
+.an-tabs button[aria-pressed="true"],.an-range button[aria-pressed="true"]{background:var(--blue);color:#fff}
+.an-range{margin:0 0 14px}.an-range span{color:var(--mut);font-size:13px}
+.an-sync{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;margin-bottom:14px;background:var(--chip)}
+.an-sync>div{display:grid;gap:2px;font-size:13px;color:var(--mut)}.an-sync b{color:var(--ink);font-size:14px}
+.an-sync.stale{border-color:#e5a000}
+.an-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin:0 0 16px}
+.an-kpi{border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:grid;gap:2px;background:var(--card)}
+.an-kpi small{color:var(--mut);font-size:12.5px}.an-kpi b{font-size:26px;font-weight:600;font-variant-numeric:tabular-nums}
+.an-kpi span{color:var(--mut);font-size:12px}
+.an-kpi.ok b{color:#0a9a60}.an-kpi.bad b{color:#e5484d}.an-kpi.wr b{color:#c27c00}
+.an-sec{border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:0 0 16px;min-width:0}
+.an-sec h3{margin:0 0 10px;font-size:15px}
+.an-two{display:grid;grid-template-columns:1fr 1fr;gap:16px}.an-two .an-sec{margin-bottom:16px}
+@media(max-width:900px){.an-two{grid-template-columns:1fr}}
+.an-chart{position:relative}.an-chart svg{display:block;overflow:visible}
+.an-axis{font-size:11px;fill:var(--mut)}.an-axis.strong{fill:var(--ink);font-weight:600}
+.an-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--mut);margin:0 0 6px}
+.an-legend i,.an-tip i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.an-tip{position:absolute;top:0;transform:translateX(-50%);background:var(--card);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(15,26,51,.15);padding:8px 10px;font-size:12.5px;pointer-events:none;white-space:nowrap;z-index:2;color:var(--ink)}
+.an-hbars{display:grid;gap:6px}
+.an-hbar{display:grid;grid-template-columns:minmax(120px,38%) 1fr auto;gap:10px;align-items:center;font-size:13px;padding:3px 4px;border-radius:6px}
+.an-hbar.click{cursor:pointer}.an-hbar.click:hover{background:var(--chip)}
+.an-hbar .lab{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.an-hbar .lab small{color:var(--mut);margin-left:6px}
+.an-hbar .bar{height:10px;background:var(--chip);border-radius:3px;overflow:hidden}
+.an-hbar .bar i{display:block;height:100%;background:var(--blue);border-radius:0 3px 3px 0}
+.an-hbar .val{font-variant-numeric:tabular-nums;font-weight:600;min-width:48px;text-align:right}
+.an-tbl{overflow-x:auto}
+.an td.num,.an th.num{text-align:right;font-variant-numeric:tabular-nums}
+.an td.ok{color:#0a9a60}.an td.bad{color:#e5484d}.an td.wr{color:#c27c00}
+.an td.kw{max-width:360px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.an tr.click{cursor:pointer}.an tr.sel{background:var(--fill)}
+.an-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px}.an-tools input{min-width:220px}
+.an-pager{display:flex;gap:10px;align-items:center;justify-content:flex-end;margin-top:10px;font-size:13px;color:var(--mut)}
+.an-head{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;margin:6px 0 14px}.an-head h3{margin:0;font-size:18px}
+.an-head small{color:var(--mut);width:100%}
+.an-back{margin-bottom:6px}
+.an-empty{color:var(--mut);padding:18px 0;text-align:center;font-size:13px}
+.an-err{color:#e5484d}
+.an-skel{display:grid;gap:10px}.an-skel i{display:block;height:46px;border-radius:8px;background:linear-gradient(90deg,var(--chip),var(--line),var(--chip));background-size:200% 100%;animation:an-sk 1.2s linear infinite}
+@keyframes an-sk{to{background-position:-200% 0}}
