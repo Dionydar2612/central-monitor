@@ -384,6 +384,8 @@ CREATE TABLE IF NOT EXISTS MonthlyUserSummary (month TEXT NOT NULL, userKey TEXT
   PRIMARY KEY (month, userKey, kind));
 CREATE TABLE IF NOT EXISTS MonthlyKeywordSummary (month TEXT NOT NULL, category TEXT NOT NULL, normalizedKeyword TEXT NOT NULL,
   displayKeyword TEXT, {COUNT_COLS}, uniqueUsers INTEGER NOT NULL, PRIMARY KEY (month, category, normalizedKeyword));
+CREATE TABLE IF NOT EXISTS MonthlySummary (month TEXT PRIMARY KEY, complete INTEGER NOT NULL, builtAt TEXT NOT NULL,
+  data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS SearchDay (day TEXT PRIMARY KEY, eventCount INTEGER NOT NULL DEFAULT 0, aggregatedAt TEXT,
   verifiedAt TEXT, monthAggregatedAt TEXT, rawDeletedAt TEXT);
 CREATE TABLE IF NOT EXISTS SearchLogCheckpoint (source TEXT PRIMARY KEY, path TEXT NOT NULL, inode TEXT NOT NULL,
@@ -571,6 +573,44 @@ def aggregate_month(db, month, now=None):
     db.execute("UPDATE SearchDay SET monthAggregatedAt=? WHERE day LIKE ? AND verifiedAt IS NOT NULL", (now, like))
 
 
+SUMMARY_TOP = 10
+
+
+def build_month_summary(db, month):
+    """สรุปประจำเดือน (เก็บถาวร ดูย้อนหลัง): ตัวเลขหลัก + ผู้ใช้ / บริษัท Top 10 · คำนวณจากตารางรายวัน (ไม่ต้องมี raw)"""
+    like = f"{month}-%"
+    s = db.execute(f"SELECT {SUMS}, COUNT(DISTINCT userKey) FROM DailyUserSummary WHERE kind='search' AND day LIKE ?", (like,)).fetchone()
+    comps = db.execute("SELECT COUNT(DISTINCT jid) FROM DailyUserCompanySummary WHERE day LIKE ?", (like,)).fetchone()[0]
+    users = db.execute("""SELECT u.userKey, MAX(u.identity), SUM(u.total), SUM(u.success), SUM(u.failed),
+            (SELECT COUNT(DISTINCT jid) FROM DailyUserCompanySummary c WHERE c.userKey=u.userKey AND c.day LIKE ?)
+        FROM DailyUserSummary u WHERE u.kind='search' AND u.day LIKE ? GROUP BY u.userKey ORDER BY 3 DESC, 1 LIMIT ?""",
+                       (like, like, SUMMARY_TOP)).fetchall()
+    companies = db.execute("""SELECT c.jid, (SELECT companyName FROM DailyCompanySummary x WHERE x.jid=c.jid AND x.day LIKE ? ORDER BY day DESC LIMIT 1),
+            SUM(c.total), (SELECT COUNT(DISTINCT userKey) FROM DailyUserCompanySummary u WHERE u.jid=c.jid AND u.day LIKE ?)
+        FROM DailyCompanySummary c WHERE c.day LIKE ? GROUP BY c.jid ORDER BY 3 DESC, 1 LIMIT ?""",
+                           (like, like, like, SUMMARY_TOP)).fetchall()
+    keys = ("total", "success", "noResult", "failed", "denied", "unknown")
+    return {"month": month, **{k: int(v or 0) for k, v in zip(keys, s[:6])}, "activeUsers": int(s[6] or 0), "uniqueCompanies": int(comps or 0),
+            "topUsers": [{"userKey": r[0], "identity": r[1], "total": r[2], "success": r[3], "failed": r[4], "companies": r[5]} for r in users],
+            "topCompanies": [{"jid": r[0], "name": r[1], "total": r[2], "uniqueUsers": r[3]} for r in companies]}
+
+
+def summarize_months(db, today, months=(), now=None):
+    """บันทึกสรุปประจำเดือน: เดือนที่เพิ่งสรุปใหม่ + เดือนที่ยังไม่มีสรุป + เดือนที่เคยบันทึกตอนยังไม่ครบเดือน (ครบแล้ว)
+    complete = เดือนผ่านไปแล้ว (เทียบกับวันนี้) -> สรุปนั้นไม่เปลี่ยนอีก เว้นแต่มีข้อมูลของเดือนนั้นเข้ามาเพิ่ม"""
+    now = now or _now()
+    cur = today[:7]
+    todo = set(months)
+    todo |= {r[0] for r in db.execute("""SELECT DISTINCT substr(day,1,7) AS m FROM SearchDay WHERE verifiedAt IS NOT NULL
+        AND substr(day,1,7) NOT IN (SELECT month FROM MonthlySummary)""")}
+    todo |= {r[0] for r in db.execute("SELECT month FROM MonthlySummary WHERE complete=0 AND month < ?", (cur,))}
+    for m in sorted(todo):
+        db.execute("""INSERT INTO MonthlySummary (month, complete, builtAt, data) VALUES (?, ?, ?, ?)
+            ON CONFLICT(month) DO UPDATE SET complete=excluded.complete, builtAt=excluded.builtAt, data=excluded.data""",
+                   (m, int(m < cur), now, json.dumps(build_month_summary(db, m), ensure_ascii=False)))
+    return len(todo)
+
+
 def delete_old_raw(db, cutoff_day, now=None):
     """ลบ raw ของวันที่ < cutoff_day เฉพาะวันที่ตรวจแล้วและสรุปเดือนหลังตรวจแล้ว · summary ไม่ถูกแตะ"""
     now = now or _now()
@@ -689,6 +729,7 @@ def sync(triggered_by="schedule", config=None, db=None, today=None, log=print):
         for m in sorted({d[:7] for d in days}):
             _tx(db, lambda m=m: aggregate_month(db, m))
         today = today or local_day(datetime.now(timezone.utc), s["timezone"])
+        _tx(db, lambda: summarize_months(db, today, {d[:7] for d in days}))
         cutoff = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=s["retention_days"] - 1)).strftime("%Y-%m-%d")
         _, raw_deleted = _tx(db, lambda: delete_old_raw(db, cutoff))
         warn = " · ".join(m for lv, m in notes if lv == "warn")

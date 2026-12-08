@@ -829,3 +829,76 @@ def export_rank(kind, frm=None, to=None):
     r = _resolve(frm, to)
     return f"company-ranking_{r[0]}_{r[1]}.csv", to_csv(["Rank", "Company", "JID", "Total searches", "Unique users", "Success", "Errors",
                                                           "Denied", "First searched (UTC)", "Last searched (UTC)"], rows)
+
+
+# ---------------------------------------------------------------------
+# สรุปประจำเดือน (MonthlySummary ที่ puller บันทึกไว้ถาวร) · เดือนที่ยังไม่มีบันทึก -> คำนวณสด (เช่น เดือนที่ค้นหา 0 ครั้ง)
+# ---------------------------------------------------------------------
+
+
+def _summary_row(month):
+    r = _one("SELECT complete, builtAt, data FROM MonthlySummary WHERE month=?", (month,))
+    if r.get("data"):
+        return {**json.loads(r["data"]), "builtAt": r["builtAt"], "saved": True}
+    f, t = f"{month}-01", _month_end(month)
+    k = _kpis(f, t)
+    return {"month": month, **{x: k[x] for x in ("total", "success", "noResult", "failed", "denied", "unknown", "activeUsers", "uniqueCompanies")},
+            "topUsers": [{"userKey": u["userKey"], "identity": u["identity"], "total": u["total"], "success": u["success"],
+                          "failed": u["failed"], "companies": u["companies"]} for u in _top_users(f, t, 10)],
+            "topCompanies": [{"jid": c["jid"], "name": c["name"], "total": c["total"], "uniqueUsers": c["uniqueUsers"]} for c in _top_companies(f, t, 10)],
+            "builtAt": None, "saved": False}
+
+
+def _summary_view(d, info):
+    c = counts(d)
+    users = d["activeUsers"]
+    return {"month": d["month"], "complete": info.get("complete", False), "partialTo": info.get("partialTo"), "builtAt": d["builtAt"],
+            "saved": d["saved"], "kpis": {**c, "activeUsers": users, "uniqueCompanies": d["uniqueCompanies"],
+                                          "avgPerUser": round(c["total"] / users, 1) if users else None},
+            "topUsers": [{**user_view(u), "total": u["total"], "companies": u["companies"],
+                          "successRate": round(u["success"] * 100 / u["total"], 1) if u["total"] else None} for u in d["topUsers"]],
+            "topCompanies": [{**x, "name": x["name"] or x["jid"]} for x in d["topCompanies"]]}
+
+
+def summaries():
+    """ทุกเดือน (ใหม่ -> เก่า): ตัวเลขหลัก + อันดับ 1 ผู้ใช้ / บริษัท"""
+    def run():
+        p = periods()
+        out = []
+        for m in reversed(p["months"]):
+            v = _summary_view(_summary_row(m["month"]), m)
+            out.append({**{k: v[k] for k in ("month", "complete", "partialTo", "saved", "kpis")},
+                        "topUser": v["topUsers"][0] if v["topUsers"] else None, "topCompany": v["topCompanies"][0] if v["topCompanies"] else None})
+        return out
+    return _cached(("summaries",), run)
+
+
+def summary(month):
+    """สรุปประจำเดือน 1 เดือน + ตัวเลขเดือนก่อน (เทียบ)"""
+    if not MONTH_RE.match(month or ""):
+        raise ValidationError({"month": "เดือนต้องเป็น YYYY-MM"})
+
+    def run():
+        p = periods()
+        info = {x["month"]: x for x in p["months"]}
+        if month not in info:
+            return None
+        v = _summary_view(_summary_row(month), info[month])
+        ms = [x["month"] for x in p["months"]]
+        i = ms.index(month)
+        v["previous"] = _summary_view(_summary_row(ms[i - 1]), info[ms[i - 1]])["kpis"] | {"month": ms[i - 1]} if i else None
+        v["prevMonth"], v["nextMonth"] = (ms[i - 1] if i else None), (ms[i + 1] if i + 1 < len(ms) else None)
+        return v
+    return _cached(("summary", month), run)
+
+
+def export_summary(month):
+    d = summary(month)
+    if not d:
+        return None, None
+    k = d["kpis"]
+    rows = [["สรุป", "", "การค้นหา", "", k["total"], ""], ["สรุป", "", "ผู้ใช้", "", k["activeUsers"], ""],
+            ["สรุป", "", "บริษัท (ไม่ซ้ำ)", "", k["uniqueCompanies"], ""], ["สรุป", "", "อัตราสำเร็จ (%)", "", k["successRate"] if k["successRate"] is not None else "", ""]]
+    rows += [["ผู้ใช้", i + 1, u["name"], u["email"] or "", u["total"], u["companies"]] for i, u in enumerate(d["topUsers"])]
+    rows += [["บริษัท", i + 1, c["name"], c["jid"], c["total"], c["uniqueUsers"]] for i, c in enumerate(d["topCompanies"])]
+    return f"search-summary_{month}.csv", to_csv(["Section", "Rank", "Name", "Email / JID", "Searches", "Companies / Users"], rows)

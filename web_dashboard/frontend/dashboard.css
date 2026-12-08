@@ -1856,6 +1856,7 @@ button.ovst{border:0;font:inherit;cursor:pointer}button.ovst:hover{filter:bright
 .an-ctools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
 .an-col.click,.an-dl.click{cursor:pointer}
 .an-tag.wr{background:rgba(245,165,36,.16);color:#c27c00}
+tr.an-click.sel td{background:var(--chip);font-weight:600}.an-head .an-right{margin-left:auto}.an-mut{color:var(--mut)}
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12.5px}
 .an-donut{display:flex;gap:24px;align-items:center;flex-wrap:wrap}
 .an-donut .an-chart{flex:0 0 220px}

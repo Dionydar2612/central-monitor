@@ -9,6 +9,7 @@ tests/test_search_analytics.py - User Analytics (puller/search_analytics.py + ba
 """
 
 import hashlib
+import json
 import os
 import shutil
 import sqlite3
@@ -207,6 +208,24 @@ class Store(unittest.TestCase):
         aggregate_all(self.db)
         self.assertEqual(snapshot(self.db), want)
         self.assertTrue(want["dco"])
+
+    def test_month_summary_saved(self):
+        """สรุปประจำเดือน: บันทึกถาวร · เดือนปัจจุบัน = ยังไม่ครบ -> ครบเมื่อผ่านเดือน · ลบ raw แล้วสรุปเดิมอยู่"""
+        sa.insert_events(self.db, seed_events())
+        aggregate_all(self.db)
+        self.assertEqual(sa.summarize_months(self.db, "2026-11-20"), 2)
+        rows = {m: (c, json.loads(d)) for m, c, d in self.db.execute("SELECT month, complete, data FROM MonthlySummary")}
+        self.assertEqual(rows["2026-10"][0], 1)
+        self.assertEqual(rows["2026-11"][0], 0)
+        oct_ = rows["2026-10"][1]
+        self.assertEqual((oct_["total"], oct_["activeUsers"], oct_["uniqueCompanies"]), (4, 2, 1))
+        self.assertEqual(oct_["topUsers"][0], {"userKey": "ip:171.100.1.2", "identity": "ESTIMATED_IP", "total": 3, "success": 1, "failed": 1, "companies": 1})
+        self.assertEqual(oct_["topCompanies"][0]["jid"], "0107546000164")
+        self.assertEqual(sa.summarize_months(self.db, "2026-11-25"), 0)            # ไม่มีอะไรเปลี่ยน -> ไม่สร้างซ้ำ
+        self.assertEqual(sa.summarize_months(self.db, "2026-12-01"), 1)            # พ.ย. ผ่านไปแล้ว -> บันทึกเป็นครบเดือน
+        self.assertEqual(self.db.execute("SELECT complete FROM MonthlySummary WHERE month='2026-11'").fetchone()[0], 1)
+        sa.delete_old_raw(self.db, "2026-12-31")
+        self.assertEqual(json.loads(self.db.execute("SELECT data FROM MonthlySummary WHERE month='2026-10'").fetchone()[0]), oct_)
 
     def test_retention_keeps_summaries(self):
         sa.insert_events(self.db, seed_events())

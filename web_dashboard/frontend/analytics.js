@@ -1,6 +1,6 @@
 /* =====================================================================
    analytics.js - หน้า User Analytics (analytics.html) · admin เท่านั้น
-     รายเดือน : Monthly Search Intelligence (analytics-monthly.js) เดือนเดียว / ช่วงเดือน / เทียบเดือน / ทั้งหมด + หน้าบริษัท
+     รายเดือน : สรุปประจำเดือน (analytics-monthly.js) เดือนเดียว / เทียบเดือน / ทั้งหมด + อันดับเต็ม + หน้าบริษัท
      รายวัน   : ยอดค้นหา / ผู้ใช้ / สำเร็จ / Error / ถูกปฏิเสธ + กราฟรายวัน (แยกสถานะ) / รายเดือน / หมวด / อันดับ
      ผู้ใช้    : ตาราง ค้นหา / เรียง / แบ่งหน้า / Export CSV -> คลิก = รายละเอียดผู้ใช้ (สถิติ + คำค้น + ประวัติ raw)
      ตั้งค่า   : ไฟล์ log (เลือกจาก path) · ซิงก์ทุกกี่นาที · เก็บ raw กี่วัน · เปิด / ปิด
@@ -288,7 +288,7 @@ async function openBrowse(path) {
 
 /* ---------- เหตุการณ์ ---------- */
 function bind() {
-    $("anTabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; A.tab = b.dataset.tab; A.user = null; A.company = null; history.replaceState(null, "", `/analytics?tab=${A.tab}`); render(); };
+    $("anTabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; A.tab = b.dataset.tab; A.user = null; A.company = null; MI.rank = null; history.replaceState(null, "", `/analytics?tab=${A.tab}`); render(); };
     $("anRange").onclick = e => { const b = e.target.closest("button"); if (!b) return; A.touched = true; A.from = minusDays(A.to, Number(b.dataset.d) - 1); syncRange(); render(); };
     $("anFrom").onchange = () => { if ($("anFrom").value) { A.touched = true; A.from = $("anFrom").value; syncRange(); render(); } };
     $("anTo").onchange = () => { if ($("anTo").value) { A.touched = true; A.to = $("anTo").value; syncRange(); render(); } };

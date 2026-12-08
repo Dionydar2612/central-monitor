@@ -771,6 +771,17 @@ def analytics_periods():
     return _analytics(analytics_service.periods)
 
 
+@app.get("/api/analytics/summaries")
+def analytics_summaries():
+    """สรุปประจำเดือนทุกเดือน (เก็บถาวร ดูย้อนหลัง)"""
+    return _analytics(analytics_service.summaries)
+
+
+@app.get("/api/analytics/summary/<month>")
+def analytics_summary(month):
+    return _analytics(lambda: analytics_service.summary(month))
+
+
 @app.get("/api/analytics/report")
 def analytics_report():
     """เดือนเดียว (from=to=YYYY-MM) / ช่วงเดือน / ทั้งหมด (from=all)"""
@@ -853,6 +864,8 @@ def analytics_export(kind):
             name, body = analytics_service.export_users(a.get("from"), a.get("to"))
         elif kind == "monthly":
             name, body = analytics_service.export_month(a.get("month", ""))
+        elif kind == "summary":
+            name, body = analytics_service.export_summary(a.get("month", ""))
         elif kind in ("rank-users", "rank-companies"):
             name, body = analytics_service.export_rank(kind, a.get("from"), a.get("to"))
         else:

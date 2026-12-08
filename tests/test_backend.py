@@ -1259,6 +1259,14 @@ class Backend(unittest.TestCase):
             csv = c.get("/api/analytics/export/rank-companies?from=all").get_data(as_text=True)
             self.assertIn("0107546000164", csv)
             self.assertIn("Unique companies", c.get("/api/analytics/export/rank-users?from=2026-10&to=2026-10").get_data(as_text=True))
+            sm = c.get("/api/analytics/summary/2026-11").json                  # สรุปประจำเดือน (บันทึกถาวร)
+            self.assertTrue(sm["saved"])
+            self.assertEqual((sm["kpis"]["total"], sm["kpis"]["uniqueCompanies"], sm["previous"]["month"], sm["previous"]["total"]), (3, 2, "2026-10", 3))
+            self.assertEqual(sm["topUsers"][0]["total"], 2)
+            self.assertEqual([x["month"] for x in c.get("/api/analytics/summaries").json], ["2026-11", "2026-10"])
+            self.assertEqual(c.get("/api/analytics/summary/2025-01").status_code, 404)
+            self.assertEqual(c.get("/api/analytics/summary/bad").status_code, 400)
+            self.assertIn("0107536000102", c.get("/api/analytics/export/summary?month=2026-11").get_data(as_text=True))
             before = (c.get("/api/analytics/report?from=all&top=50").json, c.get("/api/analytics/company?jid=0107546000164&from=all").json)
             days, _ = sa.delete_old_raw(db, "2026-12-31")                     # ลบ raw ทั้งหมด -> สถิติย้อนหลังต้องเท่าเดิม
             self.assertEqual(days, 4)
@@ -1267,9 +1275,10 @@ class Backend(unittest.TestCase):
             svc._CACHE.clear()
             after = (c.get("/api/analytics/report?from=all&top=50").json, c.get("/api/analytics/company?jid=0107546000164&from=all").json)
             self.assertEqual(after, before)
+            self.assertEqual(c.get("/api/analytics/summary/2026-11").json, sm)
             c.post("/api/users", json={"username": "op-mi", "password": "password1", "role": "operator"})
             self.assertEqual(self.login("op-mi", "password1"), 200)
-            for url in ("/api/analytics/periods", "/api/analytics/report", "/api/analytics/rank/companies", "/api/analytics/export/rank-users"):
+            for url in ("/api/analytics/periods", "/api/analytics/summaries", "/api/analytics/report", "/api/analytics/rank/companies", "/api/analytics/export/rank-users"):
                 self.assertEqual(c.get(url).status_code, 403, url)
         finally:
             sa.HOST_ROOT, sa.MOUNT_ROOT, svc.HOST_ROOT, svc.MOUNT_ROOT, svc.DB_FILE = old
