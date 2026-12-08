@@ -1,3 +1,10 @@
+# เพิ่มเติม (8 ธ.ค. 2026): User Analytics อ่าน access log จากแท็บ Log ของเครื่อง (เหมือน log ทั่วไป)
+- Settings > Edit เครื่อง Linux > แท็บ Log: ติ๊ก **สถิติค้นหา** ที่ log ไหนก็ได้ -> central อ่านผ่าน SSH ต่อจากจุดเดิมทุกรอบ (รอบแรกอ่านทั้งไฟล์)
+- log ที่ติ๊กไม่ส่งเข้า OpenSearch / หน้า Logs (ไม่ดึงซ้ำ 2 ทาง) · หน้า User Analytics > ตั้งค่า แสดงรายการพร้อมปุ่มแก้ไข (?edit=<เครื่อง>)
+- ไฟล์บนเครื่อง central (เลือกจาก path) ยังใช้ได้เหมือนเดิม
+
+---
+
 # เปลี่ยน (8 ธ.ค. 2026): User Analytics ย้ายจาก Deploy Manager มาอยู่ใน Central Monitor
 - การ์ด **User Analytics** ในหน้า Settings (ข้าง Apps & Web / Network & Security / NTP) -> หน้า /analytics (admin เท่านั้น · login ของ Central)
 - เลือกไฟล์ log จาก path ได้ในแท็บ ตั้งค่า (ปุ่ม เลือกไฟล์... แสดงโฟลเดอร์ใต้ CENTRAL_LOG_ROOT ค่าเริ่มต้น /home) · ได้หลายไฟล์ · ตั้งรอบซิงก์ / retention ได้

@@ -297,5 +297,91 @@ class SyncRound(unittest.TestCase):
         self.assertIsNone(sa.host_to_container("/home/../etc/passwd"))
 
 
+
+class FakeSSH:
+    """แทน ssh_client: อ่านไฟล์ในเครื่องเหมือนอ่านผ่าน SSH (remote_stat / tail -c + head -c / ls)"""
+
+    def __init__(self, root):
+        self.root, self.calls = root, 0
+
+    def _p(self, path):
+        return os.path.join(self.root, path.lstrip("/"))
+
+    def remote_stat(self, target, path):
+        return os.path.getsize(self._p(path))
+
+    def run_ssh_bytes(self, target, cmd):
+        self.calls += 1
+        import re as _re
+        m = _re.match(r"tail -c \+(\d+) -- '([^']+)' \| head -c (\d+)$", cmd)
+        with open(self._p(m.group(2)), "rb") as f:
+            f.seek(int(m.group(1)) - 1)
+            return f.read(int(m.group(3)))
+
+    def list_remote_files(self, target, pattern):
+        import glob
+        return sorted("/" + os.path.relpath(p, self.root) for p in glob.glob(self._p(pattern)))
+
+
+@unittest.skipIf(sa is None, f"ไม่มีไลบรารี: {SKIP}")
+class TargetLog(unittest.TestCase):
+    """access log บนเครื่องเป้าหมาย (แท็บ Log ของเครื่อง ติ๊ก analytics) อ่านผ่าน SSH ต่อจาก offset"""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.tmp, "remote", "var", "log", "nginx"))
+        self.file = os.path.join(self.tmp, "remote", "var", "log", "nginx", "access.log")
+        self.fake = FakeSSH(os.path.join(self.tmp, "remote"))
+        self.old = sa._ssh
+        sa._ssh = lambda: self.fake
+        self.db = sa.connect(os.path.join(self.tmp, "a.db"))
+        self.cfg = {"targets": [
+            {"name": "web1", "host": "10.0.0.5", "logs": [
+                {"name": "nginx", "path": "/var/log/nginx/access.log", "type": "access", "analytics": True},
+                {"name": "app", "path": "/var/log/app.log", "type": "application"}]},
+            {"name": "win", "type": "winrm", "host": "10.0.0.6", "logs": [{"name": "x", "path": "/x", "analytics": True}]},
+            {"name": "off", "host": "10.0.0.7", "paused": True, "logs": [{"name": "n", "path": "/y", "analytics": True}]},
+        ]}
+
+    def tearDown(self):
+        sa._ssh = self.old
+        self.db.close()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def run_sync(self):
+        return sa.sync("test", config=self.cfg, db=self.db, today="2026-11-24", log=lambda *_: None)
+
+    def test_sources_and_incremental(self):
+        self.assertEqual([(t["name"], l["name"]) for t, l in sa.ssh_sources(self.cfg)], [("web1", "nginx")])
+        with open(self.file, "w") as f:
+            f.write(line() + "\n" + line(uri="/api/user/quota") + "\n" + line(ip="2.2.2.2", t="24/Nov/2026:05:00:00 +0000") + "\npart")
+        r = self.run_sync()
+        self.assertEqual((r["status"], r["added"]), ("SUCCESS", 2))
+        self.assertEqual(self.db.execute("SELECT source FROM SearchEvent LIMIT 1").fetchone()[0], "web1/nginx")
+        with open(self.file, "a") as f:                              # บรรทัดค้างเขียนต่อจนจบ + บรรทัดใหม่
+            f.write("ial\n" + line(ip="3.3.3.3", t="24/Nov/2026:06:00:00 +0000") + "\n")
+        self.assertEqual(self.run_sync()["added"], 1)
+        with open(self.file, "w") as f:                              # rotate (ไฟล์เล็กลง) -> เริ่มใหม่ บรรทัดเดิมไม่นับซ้ำ
+            f.write(line(ip="4.4.4.4", t="24/Nov/2026:07:00:00 +0000") + "\n")
+        r = self.run_sync()
+        self.assertEqual(r["added"], 1)
+        self.assertTrue(any("เล็กลง" in m for _, m in r["notes"]))
+
+    def test_chunked_read(self):
+        with open(self.file, "w") as f:
+            f.write("".join(line(ip=f"9.9.9.{i}", t=f"24/Nov/2026:04:{i:02d}:00 +0000") + "\n" for i in range(30)))
+        notes, lines = [], []
+        for ls, _, end in sa.read_remote_increment({"name": "web1"}, "/var/log/nginx/access.log", None, notes, chunk=300, ssh=self.fake):
+            lines += ls
+        self.assertEqual(len(lines), 30)
+        self.assertEqual(end, os.path.getsize(self.file))
+        self.assertGreater(self.fake.calls, 5)
+
+    def test_ssh_error_does_not_fail_round(self):
+        self.cfg["targets"][0]["logs"][0]["path"] = "/var/log/nginx/none.log"
+        r = self.run_sync()
+        self.assertEqual(r["status"], "SUCCESS")
+        self.assertTrue(any("web1/nginx" in m for _, m in r["notes"]))
+
 if __name__ == "__main__":
     unittest.main()

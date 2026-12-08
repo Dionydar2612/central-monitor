@@ -261,7 +261,14 @@ async function viewSettings() {
     const s = await api("GET", "/api/analytics/settings");
     A.settings = s;
     const rows = (s.sources.length ? s.sources : [{ name: "", path: "" }]).map((x, i) => srcRow(x, i)).join("");
-    return sec("ไฟล์ log ที่ใช้ทำสถิติ",
+    const tl = s.targetLogs || [];
+    const fromTargets = sec("Log บนเครื่องเป้าหมาย (ตั้งที่แท็บ Log ของเครื่อง)",
+        `<p class="an-note">Settings &gt; Edit เครื่อง &gt; แท็บ Log &gt; เพิ่ม path ของ access log แล้วติ๊ก <b>สถิติค้นหา</b> · central อ่านผ่าน SSH ต่อจากจุดเดิมทุกรอบ (เหมือน log ทั่วไป) · log นี้ไม่แสดงในหน้า Logs</p>`
+        + (tl.length ? `<div class="tblw"><table><thead><tr><th>เครื่อง</th><th>path</th><th>อ่านแล้ว</th><th>อ่านล่าสุด</th><th></th></tr></thead><tbody>`
+            + tl.map(x => `<tr><td><b>${esc(x.target)}</b>${x.paused ? `<span class="an-tag">หยุดอยู่</span>` : ""}</td><td><code>${esc(x.path)}</code></td><td>${bytes(x.bytesRead)}</td><td>${when(x.lastRead)}</td>`
+                + `<td><a class="st-btn sm" href="/settings?edit=${encodeURIComponent(x.target)}">แก้ไข</a></td></tr>`).join("") + `</tbody></table></div>`
+            : empty("ยังไม่มี · ไปที่ Settings > Edit เครื่อง > แท็บ Log")));
+    return fromTargets + sec("ไฟล์ log บนเครื่อง central",
         `<p class="an-note">เลือกไฟล์ Nginx access log บนเครื่อง central (ใต้ <code>${esc(s.root)}</code>) · อ่านอย่างเดียว ไม่แก้ไฟล์ · อ่านต่อจากจุดเดิมทุกรอบ</p>`
         + `<div id="anSrcs">${rows}</div><button type="button" class="st-btn sm" id="anSrcAdd">+ เพิ่มไฟล์</button>`)
         + sec("การซิงก์และการเก็บข้อมูล",

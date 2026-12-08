@@ -1179,6 +1179,18 @@ class Backend(unittest.TestCase):
             self.assertTrue(os.path.exists(svc.REQUEST_FILE))
             csv = c.get("/api/analytics/export/monthly?month=2026-11").get_data(as_text=True)
             self.assertIn("'=sum(1)", csv.lower())                     # กัน formula injection
+            # แท็บ Log ของเครื่อง: ติ๊ก "สถิติค้นหา" -> logs[].analytics · journal ใช้ไม่ได้ · เห็นในหน้าตั้งค่า
+            import targets_service
+            body = {"name": "web-an", "host": "10.0.0.5", "ssh": {"user": "u", "port": 22},
+                    "logs": [{"name": "nginx", "path": "/var/log/nginx/access.log", "type": "access", "analytics": True},
+                             {"name": "app", "path": "/var/log/app.log", "type": "app"}]}
+            t = targets_service.validate_target(body, set())
+            self.assertEqual([l.get("analytics", False) for l in t["logs"]], [True, False])
+            bad = dict(body, logs=[{"name": "j", "path": "journal", "type": "system", "analytics": True}])
+            with self.assertRaises(targets_service.ValidationError):
+                targets_service.validate_target(bad, set())
+            st = svc.get_settings({"targets": [t]})
+            self.assertEqual([(x["target"], x["path"]) for x in st["targetLogs"]], [("web-an", "/var/log/nginx/access.log")])
         finally:
             sa.HOST_ROOT, sa.MOUNT_ROOT, svc.HOST_ROOT, svc.MOUNT_ROOT = old
 

@@ -127,6 +127,25 @@ def get_settings(doc=None):
     out["root"] = HOST_ROOT
     for s in out["sources"]:
         s.update(_file_info(s["path"]))
+    out["targetLogs"] = target_logs(doc)
+    return out
+
+
+def target_logs(doc=None):
+    """log ที่ติ๊ก "สถิติการค้นหา" ในแท็บ Log ของเครื่อง (Settings > Edit) -> puller อ่านผ่าน SSH"""
+    d = doc if doc is not None else _doc()
+    cps = {r["source"]: r for r in _rows('SELECT source, path, "offset", updatedAt FROM SearchLogCheckpoint')}
+    out = []
+    for t in targets_service._plain(d.get("targets") or []):
+        if not isinstance(t, dict) or str(t.get("type") or "ssh") != "ssh":
+            continue
+        for lg in t.get("logs") or []:
+            if isinstance(lg, dict) and lg.get("analytics"):
+                key = f"{t.get('name')}/{lg.get('name') or 'log'}"
+                cp = [c for k, c in cps.items() if k == key or k.startswith(key + ":")]
+                out.append({"target": t.get("name"), "name": lg.get("name"), "path": lg.get("path"),
+                            "paused": bool(t.get("paused")), "lastRead": max((c["updatedAt"] for c in cp), default=None),
+                            "bytesRead": sum(int(c["offset"] or 0) for c in cp)})
     return out
 
 
@@ -269,15 +288,16 @@ def sync_status():
     cps = _rows('SELECT source, path, inode, "offset", size, updatedAt FROM SearchLogCheckpoint')
     last_ok = ok.get("finishedAt")
     next_at = None
-    if s["enabled"] and s["sources"] and last and last.get("startedAt"):
+    if s["enabled"] and (s["sources"] or s["targetLogs"]) and last and last.get("startedAt"):
         t = datetime.fromisoformat(last["startedAt"].replace("Z", "+00:00")) + timedelta(minutes=int(s["interval_minutes"]))
         next_at = t.isoformat()
     stale = True
     if last_ok:
         age = (datetime.now(timezone.utc) - datetime.fromisoformat(last_ok.replace("Z", "+00:00"))).total_seconds()
         stale = age > 2 * int(s["interval_minutes"]) * 60 + 600
+    s["sources"] = s["sources"] or s["targetLogs"]
     return {
-        "enabled": s["enabled"], "configured": bool(s["sources"]), "running": bool(last and last["status"] == "RUNNING"),
+        "enabled": s["enabled"], "configured": bool(s["sources"] or s["targetLogs"]), "running": bool(last and last["status"] == "RUNNING"),
         "pending": os.path.exists(REQUEST_FILE), "intervalMinutes": s["interval_minutes"],
         "retentionDays": s["retention_days"], "timezone": s["timezone"], "lastRun": last, "lastSuccessAt": last_ok,
         "nextRunAt": next_at, "stale": stale and bool(s["sources"]), "dataFrom": rng.get("first"), "dataTo": rng.get("last"),

@@ -12,6 +12,12 @@ search_analytics.py - User Analytics: อ่าน Nginx access log -> สถิ
       -> ลบ raw เก่ากว่า retention เฉพาะวันที่ตรวจแล้ว         delete_old_raw()
     หน้าเว็บ (central-api / analytics_service.py) อ่าน DB เดียวกันแบบอ่านอย่างเดียว
 
+แหล่ง log 2 แบบ
+    1) ไฟล์บนเครื่องเป้าหมาย (เหมือน log ทั่วไป): Settings > Edit เครื่อง > แท็บ Log > ติ๊ก "สถิติการค้นหา"
+       -> puller.yaml targets[].logs[].analytics: true · อ่านผ่าน SSH ต่อจาก offset (read_remote_increment)
+       log นี้ไม่ส่งเข้า OpenSearch / หน้า Logs (log_puller ข้าม) เพื่อไม่ดึงไฟล์เดียวกันซ้ำ 2 ทาง
+    2) ไฟล์บนเครื่อง central: หน้า User Analytics > ตั้งค่า (search_analytics.sources)
+
 ตั้งค่า (หน้า User Analytics > ตั้งค่า หรือ puller.yaml)
     search_analytics:
       enabled: true
@@ -287,6 +293,59 @@ def read_increment(path, cp, batch_lines, notes):
 
 
 # ---------------------------------------------------------------------
+# อ่านไฟล์บนเครื่องเป้าหมายผ่าน SSH (ตั้งที่แท็บ Log ของเครื่อง)
+# ---------------------------------------------------------------------
+
+SSH_CHUNK = 16 << 20
+WILDCARDS = "*?["
+
+
+def ssh_sources(config):
+    """[(target, log)] ที่ติ๊ก analytics ในแท็บ Log ของเครื่อง Linux (SSH) ที่ไม่ได้หยุดไว้"""
+    out = []
+    for t in config.get("targets") or []:
+        if not isinstance(t, dict) or str(t.get("type") or "ssh") != "ssh" or t.get("paused"):
+            continue
+        for lg in t.get("logs") or []:
+            if isinstance(lg, dict) and lg.get("analytics") and str(lg.get("path") or "").startswith("/"):
+                out.append((t, lg))
+    return out
+
+
+def _ssh():
+    import ssh_client
+    return ssh_client
+
+
+def read_remote_increment(target, path, cp, notes, chunk=SSH_CHUNK, ssh=None):
+    """เหมือน read_increment แต่อ่านไฟล์บนเครื่องเป้าหมาย (tail -c + head -c ทีละ chunk) · ไฟล์เล็กลง = rotate -> เริ่มใหม่"""
+    ssh = ssh or _ssh()
+    size = int(ssh.remote_stat(target, path))
+    start = int(cp["offset"]) if cp else 0
+    if start > size:
+        notes.append(("warn", f"{os.path.basename(path)} เล็กลง (rotate / truncate) -> อ่านใหม่ตั้งแต่ต้น"))
+        start = 0
+    if start >= size:
+        yield [], "ssh", start
+        return
+    pos, rest = start, b""
+    while pos < size:
+        n = min(chunk, size - pos)
+        data = ssh.run_ssh_bytes(target, f"tail -c +{pos + 1} -- '{path}' | head -c {n}")
+        if len(data) != n:
+            raise RuntimeError(f"อ่านไม่ครบ: ต้องการ {n} ได้ {len(data)} ไบต์")
+        buf_start = pos - len(rest)
+        buf = rest + data
+        pos += n
+        cut = buf.rfind(b"\n")
+        if cut < 0:
+            rest = buf
+            continue
+        rest = buf[cut + 1:]
+        yield [x.rstrip(b"\r").decode("utf-8", "replace") for x in buf[:cut].split(b"\n")], "ssh", buf_start + cut + 1
+
+
+# ---------------------------------------------------------------------
 # ฐานข้อมูล (SQLite ไฟล์เดียว · puller เขียนคนเดียว · central-api อ่านอย่างเดียว)
 # ---------------------------------------------------------------------
 
@@ -544,34 +603,59 @@ def sync(triggered_by="schedule", config=None, db=None, today=None, log=print):
             except OSError:
                 size = None
             plans.append((name, src["path"], cpath, cp, size))
+        # ไฟล์บนเครื่องเป้าหมาย (แท็บ Log ของเครื่อง) -> อ่านผ่าน SSH
+        ssh = None
+        for t, lg in ssh_sources(config if config is not None else load_config()):
+            base = f"{t['name']}/{lg.get('name') or 'log'}"
+            try:
+                ssh = ssh or _ssh()
+                files = ssh.list_remote_files(t, lg["path"]) if any(c in lg["path"] for c in WILDCARDS) else [lg["path"]]
+            except Exception as e:  # noqa: BLE001
+                notes.append(("warn", f"{base}: ต่อ SSH / หาไฟล์ไม่ได้: {e}"))
+                continue
+            if not files:
+                notes.append(("warn", f"{base}: ไม่พบไฟล์ {lg['path']}"))
+            for fpath in files:
+                name = base if fpath == lg["path"] else f"{base}:{os.path.basename(fpath)}"
+                row = db.execute('SELECT inode, "offset" FROM SearchLogCheckpoint WHERE source=? AND path=?', (name, fpath)).fetchone()
+                cp = {"inode": row[0], "offset": row[1]} if row else None
+                plans.append((name, fpath, None, cp, None, t))
+        plans = [p if len(p) == 6 else p + (None,) for p in plans]
         db.execute("UPDATE SearchSyncRun SET bytesTotal=? WHERE id=?", (total, run_id))
         rules = s["endpoints"]
         paths = [r["path"] for r in rules]
-        for name, hpath, cpath, cp, size in plans:
+        for name, hpath, cpath, cp, size, target in plans:
             src_notes = []
-            prev = cp["offset"] if cp and size is not None and cp["offset"] <= size else 0
-            for lines, inode, end in read_increment(cpath, cp, BATCH_LINES, src_notes):
-                events = []
-                for line in lines:
-                    if not any(p in line for p in paths):
-                        continue
-                    ev = to_event(parse_line(line), rules, name, hashlib.sha1(line.encode("utf-8", "replace")).hexdigest(), s["timezone"])
-                    if ev and ev["day"] not in finalized:
-                        events.append(ev)
+            prev = cp["offset"] if cp and (size is None or cp["offset"] <= size) else 0
+            if target:
+                reader = read_remote_increment(target, hpath, cp, src_notes, ssh=ssh)
+            else:
+                reader = read_increment(cpath, cp, BATCH_LINES, src_notes)
+            try:
+                for lines, inode, end in reader:
+                    events = []
+                    for line in lines:
+                        if not any(p in line for p in paths):
+                            continue
+                        ev = to_event(parse_line(line), rules, name, hashlib.sha1(line.encode("utf-8", "replace")).hexdigest(), s["timezone"])
+                        if ev and ev["day"] not in finalized:
+                            events.append(ev)
 
-                def save(events=events, inode=inode, end=end):
-                    n = insert_events(db, events, actions)
-                    db.execute("""INSERT INTO SearchLogCheckpoint (source, path, inode, "offset", size, updatedAt)
-                        VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(source) DO UPDATE SET path=excluded.path,
-                        inode=excluded.inode, "offset"=excluded."offset", size=excluded.size, updatedAt=excluded.updatedAt""",
-                               (name, hpath, inode, end, size, _now()))
-                    return n
-                added += _tx(db, save)
-                lines_read += len(lines)
-                bytes_read += max(0, end - prev)
-                prev = end
-                db.execute("UPDATE SearchSyncRun SET linesRead=?, bytesRead=?, eventsAdded=? WHERE id=?",
-                           (lines_read, min(bytes_read, total), added, run_id))
+                    def save(events=events, inode=inode, end=end):
+                        n = insert_events(db, events, actions)
+                        db.execute("""INSERT INTO SearchLogCheckpoint (source, path, inode, "offset", size, updatedAt)
+                            VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(source) DO UPDATE SET path=excluded.path,
+                            inode=excluded.inode, "offset"=excluded."offset", size=excluded.size, updatedAt=excluded.updatedAt""",
+                                   (name, hpath, inode, end, size, _now()))
+                        return n
+                    added += _tx(db, save)
+                    lines_read += len(lines)
+                    bytes_read += max(0, end - prev)
+                    prev = end
+                    db.execute("UPDATE SearchSyncRun SET linesRead=?, bytesRead=?, eventsAdded=? WHERE id=?",
+                               (lines_read, min(bytes_read, total), added, run_id))
+            except Exception as e:  # noqa: BLE001  ไฟล์เดียวพัง (SSH / อ่านไม่ได้) ไม่ให้ทั้งรอบล้ม
+                src_notes.append(("warn", f"อ่านไม่สำเร็จ: {e}"))
             notes += [(lv, f"{name}: {msg}") for lv, msg in src_notes]
         days = dirty_days(db)
         for d in days:
@@ -634,7 +718,8 @@ def _loop():
         try:
             s = settings()
             req = _take_request()
-            due = s["enabled"] and s["sources"] and time.time() - last >= s["interval_minutes"] * 60
+            has = s["sources"] or ssh_sources(load_config())
+            due = s["enabled"] and has and time.time() - last >= s["interval_minutes"] * 60
             if req is not None or due:
                 last = time.time()
                 sync("manual" if req is not None else "schedule")

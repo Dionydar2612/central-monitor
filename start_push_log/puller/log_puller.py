@@ -393,7 +393,8 @@ def pull_target(config, target, state):
 
     print(f"\n[TARGET] {target_name} {target['host']}")
 
-    sources = target.get("logs", [])
+    # log ที่ติ๊ก "สถิติการค้นหา" อ่านโดย search_analytics.py (ไม่ส่งเข้า OpenSearch / หน้า Logs)
+    sources = [s for s in target.get("logs", []) if not (isinstance(s, dict) and s.get("analytics"))]
     ssh_pull_sources_total.labels(target=target_name).set(len(sources))
 
     target_started = time.time()

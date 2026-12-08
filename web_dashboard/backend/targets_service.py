@@ -689,7 +689,12 @@ def validate_target(data, existing_names, editing=None):
             errors[prefix + "path"] = "wildcard ใช้ได้เฉพาะชื่อไฟล์ (ส่วนท้าย) ไม่ใช่ชื่อโฟลเดอร์"
         if not LOGTYPE_RE.match(l_type):
             errors[prefix + "type"] = "ใช้ A-Z a-z 0-9 _ - เท่านั้น"
-        logs.append({"name": l_name, "path": l_path, "type": l_type})
+        entry = {"name": l_name, "path": l_path, "type": l_type}
+        if item.get("analytics"):            # User Analytics: Nginx access log -> สถิติการค้นหา (ไม่เข้าหน้า Logs)
+            if JOURNAL_RE.match(l_path):
+                errors[prefix + "path"] = "สถิติการค้นหาใช้ได้กับไฟล์ access log เท่านั้น (ไม่ใช่ journal)"
+            entry["analytics"] = True
+        logs.append(entry)
 
     group = clean_group(data.get("group"), errors)
     priority = clean_priority(data.get("priority"), errors)

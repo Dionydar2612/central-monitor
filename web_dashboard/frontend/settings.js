@@ -49,6 +49,15 @@ async function loadTargets() {
         const d = await api("GET", "/api/targets");
         S.targets = d.targets; S.publicKey = d.public_key;
         renderTable(); fillGroups(); formRestore();
+        /* ?edit=<เครื่อง> (เช่น ลิงก์จากหน้า User Analytics) -> เปิดฟอร์มแก้ไขเครื่องนั้นที่แท็บ Log */
+        const ed = new URLSearchParams(location.search).get("edit");
+        const t = ed && S.targets.find(x => x.name === ed);
+        if (t && !S.openedFromQuery) {
+            S.openedFromQuery = true;
+            openForm(t);
+            const tab = document.querySelector('#formCard .ftabs [data-t="logs"]');
+            if (tab) tab.click();
+        }
     } catch (e) { if (e.message !== "auth") say("listMsg", "โหลดรายการไม่สำเร็จ: " + e.message, "bad"); }
     loadWinVersions();
 }
@@ -238,6 +247,9 @@ function logRow(item) {
         mk("n", "ชนิด log (parser)", "name", item.name, "application", "logNames"),
         mk("p", "path", "path", item.path, formType() !== "ssh" ? "D:\\App\\logs\\*.log" : "/var/log/myapp/app.log  หรือ  journal:nginx.service"),
         mk("t", "ชื่อเรียก", "type", item.type || "", "ชื่อที่แสดงในหน้า Logs", "logLabels"),
+        /* User Analytics: Nginx access log -> สถิติการค้นหา (ไม่ส่งเข้าหน้า Logs) · เฉพาะเครื่อง Linux */
+        el("label", { class: "st-check st-an", title: "ใช้ไฟล์นี้ (Nginx access log) ทำสถิติการค้นหาในหน้า User Analytics · ไฟล์นี้จะไม่แสดงในหน้า Logs" },
+            el("input", Object.assign({ type: "checkbox", "data-k": "analytics" }, item.analytics ? { checked: "" } : {})), " สถิติค้นหา"),
         el("button", { class: "st-btn sm danger", type: "button", onclick: e => e.target.closest(".st-logrow").remove() }, "✕"),
         el("div", { class: "st-logst" }));
     row.dataset.saved = item.path ? `${item.name}\u0000${item.path}` : "";
@@ -470,6 +482,7 @@ function readForm() {
         name: r.querySelector('[data-k="name"]').value.trim(),
         path: r.querySelector('[data-k="path"]').value.trim(),
         type: r.querySelector('[data-k="type"]').value.trim(),
+        ...(formType() === "ssh" && r.querySelector('[data-k="analytics"]').checked ? { analytics: true } : {}),
     })).filter(l => formType() === "ssh" || l.path);
     return {
         name: $("f_name").value.trim(),
