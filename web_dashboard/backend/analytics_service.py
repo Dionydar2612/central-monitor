@@ -504,3 +504,328 @@ def export_month(month):
     rows += [["keyword", k["keyword"], k["label"], k["total"], k["success"], k["noResult"], k["failed"], k["denied"], k["uniqueUsers"]] for k in d["keywords"]]
     return f"search-monthly_{month}.csv", to_csv(
         ["Section", "Name", "Detail", "Total", "Success", "No results", "Errors", "Denied", "Users / active days"], rows)
+
+
+# =====================================================================
+# Monthly Search Intelligence (หน้า รายเดือน): เดือนเดียว / เทียบหลายเดือน / ทั้งหมด
+# ---------------------------------------------------------------------
+# แหล่งความจริงเดียว = ตารางรายวัน (Daily*) · ช่วงใด ๆ = รวมรายวันของวันในช่วง (ไม่ใช้รายวัน + รายเดือนปนกัน -> ไม่นับซ้ำ)
+# ค่าไม่ซ้ำ (ผู้ใช้ / บริษัท) = COUNT(DISTINCT) จากรายวันในช่วง · ไม่ต้องมี raw (ลบ raw แล้วผลเท่าเดิม)
+# เดือนที่ "ไม่มีข้อมูล" (ก่อนเริ่มเก็บ / หลังข้อมูลล่าสุด) แยกจากเดือนที่มีการเก็บแต่ค้นหา 0 ครั้ง
+# =====================================================================
+
+_CACHE = {}
+
+
+def _token():
+    """เปลี่ยนเมื่อมีการซิงก์ใหม่ -> ล้าง cache"""
+    r = _one("SELECT MAX(id) AS id, MAX(finishedAt) AS f FROM SearchSyncRun")
+    mt = tuple(os.path.getmtime(x) if os.path.exists(x) else 0 for x in (DB_FILE, DB_FILE + "-wal"))
+    return (r.get("id"), r.get("f")) + mt
+
+
+def _cached(key, fn):
+    tok = _token()
+    hit = _CACHE.get(key)
+    if hit and hit[0] == tok:
+        return hit[1]
+    val = fn()
+    if len(_CACHE) > 200:
+        _CACHE.clear()
+    _CACHE[key] = (tok, val)
+    return val
+
+
+def _month_end(m):
+    y, mo = int(m[:4]), int(m[5:7])
+    nxt = date(y + (mo == 12), mo % 12 + 1, 1)
+    return (nxt - timedelta(days=1)).isoformat()
+
+
+def _month_list(a, b):
+    out, y, m = [], int(a[:4]), int(a[5:7])
+    while f"{y:04d}-{m:02d}" <= b and len(out) < 600:
+        out.append(f"{y:04d}-{m:02d}")
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def _pct(a, b):
+    """เปลี่ยนเป็น % (หารศูนย์ -> None)"""
+    return round((a - b) * 100 / b, 1) if b else None
+
+
+def periods():
+    """เดือนที่มีข้อมูล: ช่วงที่เก็บข้อมูล (เดือนแรก -> เดือนล่าสุด) · เดือนในช่วงที่ค้นหา 0 ครั้ง = 0 จริง
+    complete = มีข้อมูลถึงวันสุดท้ายของเดือน หรือซิงก์สำเร็จหลังสิ้นเดือน (เดือนปัจจุบัน = ยังไม่ครบ)"""
+    def run():
+        rng = _one("SELECT MIN(day) AS f, MAX(day) AS l FROM SearchDay")
+        if not rng.get("f"):
+            return {"months": [], "first": None, "last": None, "dataTo": None, "latestComplete": None}
+        tot = {r["m"]: r for r in _rows(f"""SELECT substr(day,1,7) AS m, {SUMS} FROM DailyUserSummary WHERE kind='search' GROUP BY m""")}
+        last_day = rng["l"]
+        synced = (_one("SELECT MAX(finishedAt) AS f FROM SearchSyncRun WHERE status='SUCCESS'").get("f") or "")[:10]
+        months = []
+        for m in _month_list(rng["f"][:7], last_day[:7]):
+            # ครบเดือน = มีข้อมูลถึงสิ้นเดือน หรือมีการซิงก์สำเร็จหลังสิ้นเดือนแล้ว (log หยุดเขียนกลางเดือนก็ถือว่าประมวลผลครบ)
+            complete = last_day >= _month_end(m) or synced > _month_end(m)
+            months.append({"month": m, "total": _n(tot.get(m, {}).get("total")), "complete": complete,
+                           "partialTo": None if complete else last_day, "startsFrom": rng["f"] if m == rng["f"][:7] and rng["f"][8:] != "01" else None})
+        done = [x["month"] for x in months if x["complete"]]
+        return {"months": months, "first": months[0]["month"], "last": months[-1]["month"], "dataTo": last_day,
+                "dataFrom": rng["f"], "latestComplete": done[-1] if done else None}
+    return _cached(("periods",), run)
+
+
+def _resolve(frm, to):
+    """เดือนเริ่ม-สิ้นสุด (YYYY-MM) -> (เดือน, วันเริ่ม, วันสิ้นสุด) ตรวจว่าอยู่ในช่วงที่มีข้อมูล"""
+    p = periods()
+    if not p["months"]:
+        return None
+    if frm == "all" or to == "all":
+        frm, to = p["first"], p["last"]
+    frm = frm or p["latestComplete"] or p["last"]
+    to = to or frm
+    for v in (frm, to):
+        if not MONTH_RE.match(v):
+            raise ValidationError({"month": "เดือนต้องเป็น YYYY-MM"})
+    if frm > to:
+        frm, to = to, frm
+    frm, to = max(frm, p["first"]), min(to, p["last"])
+    if frm > to:
+        raise ValidationError({"month": f"ไม่มีข้อมูลช่วงนี้ (มีตั้งแต่ {p['first']} ถึง {p['last']})"})
+    return frm, to, f"{frm}-01", _month_end(to)
+
+
+def _kpis(f, t):
+    s = _one(f"SELECT {SUMS} FROM DailyUserSummary WHERE kind='search' AND day BETWEEN ? AND ?", (f, t))
+    users = _n(_one("SELECT COUNT(DISTINCT userKey) AS c FROM DailyUserSummary WHERE kind='search' AND day BETWEEN ? AND ?", (f, t)).get("c"))
+    comps = _n(_one("SELECT COUNT(DISTINCT jid) AS c FROM DailyUserCompanySummary WHERE day BETWEEN ? AND ?", (f, t)).get("c"))
+    c = counts(s)
+    return {**c, "activeUsers": users, "uniqueCompanies": comps, "avgPerUser": round(c["total"] / users, 1) if users else None}
+
+
+def _top_users(f, t, limit):
+    rows = _rows(f"""SELECT u.userKey, MAX(u.identity) AS identity, {SUMS.replace('SUM(', 'SUM(u.')}, MAX(u.lastSearchedAt) AS lastActive,
+            COALESCE(c.n, 0) AS companies
+        FROM DailyUserSummary u
+        LEFT JOIN (SELECT userKey, COUNT(DISTINCT jid) AS n FROM DailyUserCompanySummary WHERE day BETWEEN ? AND ? GROUP BY userKey) c
+          ON c.userKey = u.userKey
+        WHERE u.kind='search' AND u.day BETWEEN ? AND ? GROUP BY u.userKey ORDER BY total DESC, u.userKey LIMIT ?""", (f, t, f, t, limit))
+    return [{**user_view(r), **counts(r), "companies": _n(r["companies"]), "lastActive": r["lastActive"]} for r in rows]
+
+
+def _top_companies(f, t, limit):
+    rows = _rows("""SELECT c.jid, (SELECT companyName FROM DailyCompanySummary x WHERE x.jid=c.jid AND x.day BETWEEN ? AND ? ORDER BY day DESC LIMIT 1) AS name,
+            SUM(c.total) AS total, SUM(c.success) AS success, SUM(c.noResult) AS noResult, SUM(c.failed) AS failed,
+            SUM(c.denied) AS denied, SUM(c.unknown) AS unknown, MIN(c.firstSearchedAt) AS firstSearched, MAX(c.lastSearchedAt) AS lastSearched,
+            (SELECT COUNT(DISTINCT userKey) FROM DailyUserCompanySummary u WHERE u.jid=c.jid AND u.day BETWEEN ? AND ?) AS users
+        FROM DailyCompanySummary c WHERE c.day BETWEEN ? AND ? GROUP BY c.jid ORDER BY total DESC, c.jid LIMIT ?""", (f, t, f, t, f, t, limit))
+    return [{"jid": r["jid"], "name": r["name"] or r["jid"], **counts(r), "uniqueUsers": _n(r["users"]),
+             "firstSearched": r["firstSearched"], "lastSearched": r["lastSearched"]} for r in rows]
+
+
+def _series(f, t, months, p):
+    """ต่อเดือน: ค้นหา / ผู้ใช้ / บริษัท / อัตราสำเร็จ (เดือนในช่วงที่ไม่มีการค้นหา = 0 จริง)"""
+    a = {r["m"]: r for r in _rows(f"""SELECT substr(day,1,7) AS m, {SUMS}, COUNT(DISTINCT userKey) AS users FROM DailyUserSummary
+        WHERE kind='search' AND day BETWEEN ? AND ? GROUP BY m""", (f, t))}
+    b = {r["m"]: _n(r["c"]) for r in _rows("""SELECT substr(day,1,7) AS m, COUNT(DISTINCT jid) AS c FROM DailyUserCompanySummary
+        WHERE day BETWEEN ? AND ? GROUP BY m""", (f, t))}
+    info = {x["month"]: x for x in p["months"]}
+    return [{"month": m, **counts(a.get(m, {})), "activeUsers": _n(a.get(m, {}).get("users")), "uniqueCompanies": b.get(m, 0),
+             "complete": info.get(m, {}).get("complete", False), "partialTo": info.get(m, {}).get("partialTo")} for m in months]
+
+
+def report(frm=None, to=None, top=10):
+    """เดือนเดียว (frm=to) / ช่วงเดือน / ทั้งหมด (frm=to=None + all) -> KPI + กราฟ + อันดับ"""
+    top = min(500, max(1, int(top or 10)))
+
+    def run():
+        r = _resolve(frm, to)
+        if not r:
+            return {"empty": True}
+        fm, tm, f, t = r
+        p = periods()
+        months = _month_list(fm, tm)
+        status = _one(f"SELECT {SUMS} FROM DailyUserSummary WHERE kind='search' AND day BETWEEN ? AND ?", (f, t))
+        endpoints = _rows(f"SELECT category, MAX(kind) AS kind, {SUMS} FROM DailyCategorySummary WHERE day BETWEEN ? AND ? GROUP BY category ORDER BY total DESC", (f, t))
+        incomplete = [x for x in _series(f, t, months, p) if not x["complete"]]
+        return {
+            "from": fm, "to": tm, "months": months, "days": {"from": f, "to": min(t, p["dataTo"])},
+            "incomplete": [{"month": x["month"], "partialTo": x["partialTo"]} for x in incomplete],
+            "kpis": _kpis(f, t),
+            "previous": _prev_kpis(fm, tm, p),
+            "series": _series(f, t, months, p),
+            "status": {k: _n(status.get(k)) for k in ("success", "noResult", "failed", "denied", "unknown")},
+            "endpoints": [{"category": e["category"], "label": cat_label(e["category"]), "kind": e["kind"], **counts(e)} for e in endpoints],
+            "topUsers": _top_users(f, t, top),
+            "topCompanies": _top_companies(f, t, top),
+        }
+    return _cached(("report", frm, to, top), run)
+
+
+def _prev_kpis(fm, tm, p):
+    """ช่วงก่อนหน้าที่ยาวเท่ากัน (เดือนเดียว = เดือนก่อน) · ไม่มีข้อมูล -> None"""
+    n = len(_month_list(fm, tm))
+    y, m = int(fm[:4]), int(fm[5:7])
+    for _ in range(n):
+        y, m = (y - 1, 12) if m == 1 else (y, m - 1)
+    pf = f"{y:04d}-{m:02d}"
+    pt_y, pt_m = int(fm[:4]), int(fm[5:7])
+    pt_y, pt_m = (pt_y - 1, 12) if pt_m == 1 else (pt_y, pt_m - 1)
+    pt = f"{pt_y:04d}-{pt_m:02d}"
+    if not p["months"] or pt < p["first"]:
+        return None
+    k = _kpis(f"{max(pf, p['first'])}-01", _month_end(pt))
+    return {"from": max(pf, p["first"]), "to": pt, **k}
+
+
+def compare(months, top=5):
+    """เทียบหลายเดือน: KPI ต่อเดือน + เปลี่ยนจากเดือนก่อนหน้าในรายการ (จำนวน / %) + อันดับต่อเดือน + รายวันต่อเดือน"""
+    ms = sorted({m for m in (months or []) if MONTH_RE.match(m)})
+    if len(ms) < 2:
+        raise ValidationError({"months": "เลือกอย่างน้อย 2 เดือน"})
+    if len(ms) > 12:
+        raise ValidationError({"months": "เลือกได้ไม่เกิน 12 เดือน"})
+
+    def run():
+        p = periods()
+        info = {x["month"]: x for x in p["months"]}
+        missing = [m for m in ms if m not in info]
+        if missing:
+            raise ValidationError({"months": "ไม่มีข้อมูลเดือน " + ", ".join(missing)})
+        out, prev = [], None
+        for m in ms:
+            f, t = f"{m}-01", _month_end(m)
+            k = _kpis(f, t)
+            daily = {r["day"]: _n(r["total"]) for r in _rows("SELECT day, SUM(total) AS total FROM DailyUserSummary WHERE kind='search' AND day BETWEEN ? AND ? GROUP BY day", (f, t))}
+            last = int(info[m]["partialTo"][8:]) if info[m]["partialTo"] else int(t[8:])
+            change = None
+            if prev:
+                change = {key: {"abs": round(k[key] - prev[key], 1) if k[key] is not None and prev[key] is not None else None,
+                                "pct": _pct(k[key], prev[key]) if k[key] is not None and prev[key] is not None else None}
+                          for key in ("total", "activeUsers", "uniqueCompanies", "successRate", "avgPerUser")}
+            out.append({"month": m, "complete": info[m]["complete"], "partialTo": info[m]["partialTo"], "kpis": k, "change": change,
+                        "daily": [daily.get(f"{m}-{d:02d}", 0) for d in range(1, last + 1)],
+                        "topUsers": _top_users(f, t, top), "topCompanies": _top_companies(f, t, top)})
+            prev = k
+        return {"months": out}
+    return _cached(("compare", tuple(ms), top), run)
+
+
+def rank_users(frm=None, to=None, search="", sort="total", page=1, size=50):
+    r = _resolve(frm, to)
+    if not r:
+        return {"rows": [], "totalRows": 0, "page": 1, "pageSize": size}
+    _, _, f, t = r
+    page, size = max(1, int(page or 1)), min(500, max(1, int(size or 50)))
+    order = {"total": "total DESC", "companies": "companies DESC, total DESC", "failed": "failed DESC, total DESC",
+             "last": "lastActive DESC", "success": "success DESC"}.get(sort, "total DESC")
+    where, params = "", []
+    if search and search.strip():
+        where = "AND (u.userKey LIKE ? OR u.userLabel LIKE ?)"
+        q = "%" + re.sub(r"[%_]", "", search.strip()) + "%"
+        params = [q, q]
+    base = f"""FROM DailyUserSummary u
+        LEFT JOIN (SELECT userKey, COUNT(DISTINCT jid) AS n FROM DailyUserCompanySummary WHERE day BETWEEN ? AND ? GROUP BY userKey) c ON c.userKey=u.userKey
+        WHERE u.kind='search' AND u.day BETWEEN ? AND ? {where} GROUP BY u.userKey"""
+    bp = [f, t, f, t] + params
+    total_rows = _n(_one(f"SELECT COUNT(*) AS c FROM (SELECT u.userKey {base})", bp).get("c"))
+    rows = _rows(f"""SELECT u.userKey, MAX(u.identity) AS identity, {SUMS.replace('SUM(', 'SUM(u.')}, MAX(u.lastSearchedAt) AS lastActive,
+        COALESCE(MAX(c.n), 0) AS companies {base} ORDER BY {order}, u.userKey LIMIT ? OFFSET ?""", bp + [size, (page - 1) * size])
+    start = (page - 1) * size
+    return {"page": page, "pageSize": size, "totalRows": total_rows,
+            "rows": [{"rank": start + i + 1, **user_view(x), **counts(x), "companies": _n(x["companies"]), "lastActive": x["lastActive"]}
+                     for i, x in enumerate(rows)]}
+
+
+def rank_companies(frm=None, to=None, search="", sort="total", page=1, size=50):
+    r = _resolve(frm, to)
+    if not r:
+        return {"rows": [], "totalRows": 0, "page": 1, "pageSize": size}
+    _, _, f, t = r
+    page, size = max(1, int(page or 1)), min(500, max(1, int(size or 50)))
+    order = {"total": "total DESC", "users": "users DESC, total DESC", "last": "lastSearched DESC", "first": "firstSearched"}.get(sort, "total DESC")
+    where, params = "", []
+    if search and search.strip():
+        q = "%" + re.sub(r"[%_]", "", search.strip()) + "%"
+        where = "AND (c.jid LIKE ? OR c.companyName LIKE ?)"
+        params = [q, q]
+    base = f"""FROM DailyCompanySummary c
+        LEFT JOIN (SELECT jid, COUNT(DISTINCT userKey) AS n FROM DailyUserCompanySummary WHERE day BETWEEN ? AND ? GROUP BY jid) u ON u.jid=c.jid
+        WHERE c.day BETWEEN ? AND ? {where} GROUP BY c.jid"""
+    bp = [f, t, f, t] + params
+    total_rows = _n(_one(f"SELECT COUNT(*) AS c FROM (SELECT c.jid {base})", bp).get("c"))
+    rows = _rows(f"""SELECT c.jid, MAX(c.companyName) AS name, {SUMS.replace('SUM(', 'SUM(c.')}, COALESCE(MAX(u.n), 0) AS users,
+        MIN(c.firstSearchedAt) AS firstSearched, MAX(c.lastSearchedAt) AS lastSearched {base}
+        ORDER BY {order}, c.jid LIMIT ? OFFSET ?""", bp + [size, (page - 1) * size])
+    start = (page - 1) * size
+    return {"page": page, "pageSize": size, "totalRows": total_rows,
+            "rows": [{"rank": start + i + 1, "jid": x["jid"], "name": x["name"] or x["jid"], **counts(x), "uniqueUsers": _n(x["users"]),
+                      "firstSearched": x["firstSearched"], "lastSearched": x["lastSearched"]} for i, x in enumerate(rows)]}
+
+
+def company_detail(jid, frm=None, to=None):
+    """บริษัท (JID): รายเดือนทั้งหมด + ผู้ใช้ที่ค้นหา (ในช่วง) + ชื่อที่เคยใช้ค้น"""
+    if not re.fullmatch(r"[0-9A-Za-z-]{1,32}", jid or ""):
+        raise ValidationError({"jid": "JID ไม่ถูกต้อง"})
+    if not _one("SELECT jid FROM DailyCompanySummary WHERE jid=? LIMIT 1", (jid,)).get("jid"):
+        return None
+    r = _resolve(frm, to)
+    _, _, f, t = r
+    p = periods()
+    monthly = {x["m"]: x for x in _rows(f"""SELECT substr(day,1,7) AS m, {SUMS} FROM DailyCompanySummary WHERE jid=? GROUP BY m""", (jid,))}
+    musers = {x["m"]: _n(x["c"]) for x in _rows("SELECT substr(day,1,7) AS m, COUNT(DISTINCT userKey) AS c FROM DailyUserCompanySummary WHERE jid=? GROUP BY m", (jid,))}
+    names = [x["companyName"] for x in _rows("""SELECT companyName, SUM(total) AS n FROM DailyCompanySummary WHERE jid=? AND companyName IS NOT NULL
+        GROUP BY companyName ORDER BY n DESC LIMIT 5""", (jid,))]
+    tot = _one(f"""SELECT {SUMS}, MIN(firstSearchedAt) AS firstSearched, MAX(lastSearchedAt) AS lastSearched FROM DailyCompanySummary
+        WHERE jid=? AND day BETWEEN ? AND ?""", (jid, f, t))
+    users = _rows("""SELECT u.userKey, MAX(s.identity) AS identity, SUM(u.total) AS total, MAX(u.lastSearchedAt) AS lastSearched
+        FROM DailyUserCompanySummary u LEFT JOIN (SELECT userKey, MAX(identity) AS identity FROM DailyUserSummary GROUP BY userKey) s ON s.userKey=u.userKey
+        WHERE u.jid=? AND u.day BETWEEN ? AND ? GROUP BY u.userKey ORDER BY total DESC LIMIT 50""", (jid, f, t))
+    allm = [x["month"] for x in p["months"]]
+    return {
+        "jid": jid, "name": names[0] if names else jid, "names": names, "from": r[0], "to": r[1],
+        "totals": {**counts(tot), "uniqueUsers": _n(_one("SELECT COUNT(DISTINCT userKey) AS c FROM DailyUserCompanySummary WHERE jid=? AND day BETWEEN ? AND ?", (jid, f, t)).get("c")), "firstSearched": tot.get("firstSearched"), "lastSearched": tot.get("lastSearched")},
+        "monthly": [{"month": m, **counts(monthly.get(m, {})), "uniqueUsers": musers.get(m, 0)} for m in allm],
+        "users": [{**user_view(u), "total": _n(u["total"]), "lastSearched": u["lastSearched"]} for u in users],
+    }
+
+
+def user_companies(key, frm=None, to=None, limit=20):
+    r = _resolve(frm, to)
+    if not r:
+        return []
+    _, _, f, t = r
+    rows = _rows("""SELECT u.jid, SUM(u.total) AS total, MAX(u.lastSearchedAt) AS lastSearched,
+            (SELECT companyName FROM DailyCompanySummary c WHERE c.jid=u.jid ORDER BY day DESC LIMIT 1) AS name
+        FROM DailyUserCompanySummary u WHERE u.userKey=? AND u.day BETWEEN ? AND ? GROUP BY u.jid ORDER BY total DESC LIMIT ?""", (key, f, t, limit))
+    return [{"jid": x["jid"], "name": x["name"] or x["jid"], "total": _n(x["total"]), "lastSearched": x["lastSearched"]} for x in rows]
+
+
+def export_rank(kind, frm=None, to=None):
+    if not _resolve(frm, to):
+        return None, None
+    if kind == "rank-users":
+        rows, page = [], 1
+        while True:
+            res = rank_users(frm, to, page=page, size=500)
+            rows += [[u["rank"], u["name"], u["email"] or "", u["total"], u["companies"], u["success"], u["noResult"], u["failed"],
+                      u["denied"], u["lastActive"] or ""] for u in res["rows"]]
+            if page * 500 >= res["totalRows"]:
+                break
+            page += 1
+        r = _resolve(frm, to)
+        return f"user-ranking_{r[0]}_{r[1]}.csv", to_csv(["Rank", "User", "Email", "Total searches", "Unique companies", "Success",
+                                                           "No results", "Errors", "Denied", "Last active (UTC)"], rows)
+    rows, page = [], 1
+    while True:
+        res = rank_companies(frm, to, page=page, size=500)
+        rows += [[c["rank"], c["name"], c["jid"], c["total"], c["uniqueUsers"], c["success"], c["failed"], c["denied"],
+                  c["firstSearched"] or "", c["lastSearched"] or ""] for c in res["rows"]]
+        if page * 500 >= res["totalRows"]:
+            break
+        page += 1
+    r = _resolve(frm, to)
+    return f"company-ranking_{r[0]}_{r[1]}.csv", to_csv(["Rank", "Company", "JID", "Total searches", "Unique users", "Success", "Errors",
+                                                          "Denied", "First searched (UTC)", "Last searched (UTC)"], rows)

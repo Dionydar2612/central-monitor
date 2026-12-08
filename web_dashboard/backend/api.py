@@ -765,6 +765,51 @@ def analytics_month(month):
     return _analytics(lambda: analytics_service.month_detail(month, a.get("page", 1), a.get("pageSize", 50)))
 
 
+@app.get("/api/analytics/periods")
+def analytics_periods():
+    """เดือนที่มีข้อมูล + เดือนล่าสุดที่ครบเดือน (หน้า รายเดือน)"""
+    return _analytics(analytics_service.periods)
+
+
+@app.get("/api/analytics/report")
+def analytics_report():
+    """เดือนเดียว (from=to=YYYY-MM) / ช่วงเดือน / ทั้งหมด (from=all)"""
+    a = request.args
+    return _analytics(lambda: analytics_service.report(a.get("from"), a.get("to"), a.get("top", 10)))
+
+
+@app.get("/api/analytics/compare")
+def analytics_compare():
+    a = request.args
+    return _analytics(lambda: analytics_service.compare([m for m in a.get("months", "").split(",") if m], a.get("top", 5)))
+
+
+@app.get("/api/analytics/rank/users")
+def analytics_rank_users():
+    a = request.args
+    return _analytics(lambda: analytics_service.rank_users(a.get("from"), a.get("to"), a.get("search", ""), a.get("sort", "total"),
+                                                           a.get("page", 1), a.get("pageSize", 50)))
+
+
+@app.get("/api/analytics/rank/companies")
+def analytics_rank_companies():
+    a = request.args
+    return _analytics(lambda: analytics_service.rank_companies(a.get("from"), a.get("to"), a.get("search", ""), a.get("sort", "total"),
+                                                               a.get("page", 1), a.get("pageSize", 50)))
+
+
+@app.get("/api/analytics/company")
+def analytics_company():
+    a = request.args
+    return _analytics(lambda: analytics_service.company_detail(a.get("jid", ""), a.get("from"), a.get("to")))
+
+
+@app.get("/api/analytics/user/companies")
+def analytics_user_companies():
+    a = request.args
+    return _analytics(lambda: analytics_service.user_companies(a.get("key", ""), a.get("from"), a.get("to")))
+
+
 @app.get("/api/analytics/sync")
 def analytics_sync_status():
     return _analytics(analytics_service.sync_status)
@@ -808,6 +853,8 @@ def analytics_export(kind):
             name, body = analytics_service.export_users(a.get("from"), a.get("to"))
         elif kind == "monthly":
             name, body = analytics_service.export_month(a.get("month", ""))
+        elif kind in ("rank-users", "rank-companies"):
+            name, body = analytics_service.export_rank(kind, a.get("from"), a.get("to"))
         else:
             return jsonify({"error": "not found"}), 404
     except analytics_service.ValidationError as e:

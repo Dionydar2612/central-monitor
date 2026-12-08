@@ -2,7 +2,7 @@
 <!--
   analytics.html - หน้า User Analytics (admin เท่านั้น)
     สถิติการค้นหาของผู้ใช้จาก Nginx access log (เช่น intellex_access.log บนเครื่อง central)
-    แท็บ: ภาพรวม · ผู้ใช้ (+ รายละเอียดผู้ใช้) · รายเดือน · ตั้งค่า (เลือกไฟล์ log / รอบซิงก์ / retention)
+    แท็บ: รายเดือน (Monthly Search Intelligence: analytics-monthly.js + หน้าบริษัท) · รายวัน · ผู้ใช้ (+ รายละเอียดผู้ใช้) · ตั้งค่า (เลือกไฟล์ log / รอบซิงก์ / retention)
     ข้อมูล: GET /api/analytics/* (analytics_service.py) อ่านจาก data/state/search_analytics.db
             ที่ central-puller (puller/search_analytics.py) สรุปไว้ · คู่มือ docs/USER-ANALYTICS-TH.md
 -->
@@ -24,9 +24,9 @@
 <section class="card an-sync" id="anSync"><div id="anSyncText">กำลังโหลดสถานะ...</div><button type="button" class="st-btn" id="anSyncBtn">ซิงก์ตอนนี้</button></section>
 
 <nav class="an-tabs" id="anTabs" aria-label="User Analytics">
-<button type="button" data-tab="overview">ภาพรวม</button>
-<button type="button" data-tab="users">ผู้ใช้</button>
 <button type="button" data-tab="monthly">รายเดือน</button>
+<button type="button" data-tab="overview">รายวัน</button>
+<button type="button" data-tab="users">ผู้ใช้</button>
 <button type="button" data-tab="settings">ตั้งค่า</button>
 </nav>
 
@@ -48,6 +48,7 @@
 </div>
 <script src="/badges.js"></script>
 <script src="/popup.js"></script>
+<script src="/analytics-monthly.js"></script>
 <script src="/analytics.js"></script>
 </body>
 </html>

@@ -1194,6 +1194,87 @@ class Backend(unittest.TestCase):
         finally:
             sa.HOST_ROOT, sa.MOUNT_ROOT, svc.HOST_ROOT, svc.MOUNT_ROOT = old
 
+    def test_user_analytics_monthly(self):
+        """รายเดือน: เดือนเดียว / ทั้งหมด (ไม่นับซ้ำ) / เทียบเดือน / อันดับ / บริษัท / CSV / ลบ raw แล้วผลเดิม"""
+        sys.path.insert(0, os.path.join(ROOT, "start_push_log", "puller"))
+        import search_analytics as sa
+        import analytics_service as svc
+        host = os.path.join(self.tmp, "host-m")
+        os.makedirs(os.path.join(host, "u", "log"), exist_ok=True)
+        ua = '"https://intellex.thaiquest.com/find" "Mozilla/5.0 (Windows NT 10.0) Chrome/143.0"'
+        gmm, scb = "/api/company/search-juristicpersoninfo?q=GMM&jid=0107546000164", "/api/company/search-juristicpersoninfo?q=SCB&jid=0107536000102"
+        rows = [("10.0.0.1", "10/Oct/2026:03:00:00", gmm, 200), ("10.0.0.1", "10/Oct/2026:03:01:00", "/api/news/search?q=ptt", 200),
+                ("10.0.0.2", "12/Oct/2026:03:00:00", gmm, 200), ("10.0.0.1", "05/Nov/2026:03:00:00", scb, 200),
+                ("10.0.0.1", "05/Nov/2026:03:05:00", gmm, 200), ("10.0.0.3", "20/Nov/2026:03:00:00", "/api/people/search-personinfo?q=x", 500)]
+        with open(os.path.join(host, "u", "log", "a.log"), "w") as f:
+            for ip, t, uri, st in rows:
+                f.write(f'{ip} - - [{t} +0000] "GET {uri} HTTP/1.1" {st} 100 {ua}\n')
+        old = (sa.HOST_ROOT, sa.MOUNT_ROOT, svc.HOST_ROOT, svc.MOUNT_ROOT, svc.DB_FILE)
+        sa.HOST_ROOT = svc.HOST_ROOT = "/home"
+        sa.MOUNT_ROOT = svc.MOUNT_ROOT = host
+        svc.DB_FILE = os.path.join(self.tmp, "monthly.db")
+        svc._CACHE.clear()
+        try:
+            db = sa.connect(svc.DB_FILE)
+            r = sa.sync("test", config={"search_analytics": {"sources": [{"name": "a", "path": "/home/u/log/a.log"}], "retention_days": 365}},
+                        db=db, today="2026-12-05", log=lambda *_: None)
+            self.assertEqual(r["added"], 6)
+            c = self.c
+            self.assertEqual(self.login("admin", "rootpass"), 200)
+            p = c.get("/api/analytics/periods").json
+            self.assertEqual([(m["month"], m["total"], m["complete"]) for m in p["months"]], [("2026-10", 3, True), ("2026-11", 3, True)])
+            self.assertEqual(p["latestComplete"], "2026-11")
+            one = c.get("/api/analytics/report").json                         # ค่าเริ่มต้น = เดือนล่าสุดที่ครบเดือน
+            self.assertEqual((one["from"], one["to"]), ("2026-11", "2026-11"))
+            k = one["kpis"]
+            self.assertEqual((k["total"], k["activeUsers"], k["uniqueCompanies"], k["failed"]), (3, 2, 2, 1))
+            self.assertEqual(one["previous"]["total"], 3)
+            allr = c.get("/api/analytics/report?from=all").json
+            ka = allr["kpis"]
+            self.assertEqual((ka["total"], ka["activeUsers"], ka["uniqueCompanies"]), (6, 3, 2))   # ผู้ใช้ / บริษัท ไม่นับซ้ำข้ามเดือน
+            self.assertEqual(sum(m["total"] for m in allr["series"]), 6)
+            self.assertIsNone(allr["previous"])
+            self.assertEqual(allr["topCompanies"][0]["jid"], "0107546000164")
+            self.assertEqual((allr["topCompanies"][0]["total"], allr["topCompanies"][0]["uniqueUsers"]), (3, 2))
+            cmp_ = c.get("/api/analytics/compare?months=2026-10,2026-11").json["months"]
+            self.assertIsNone(cmp_[0]["change"])
+            ch = cmp_[1]["change"]
+            self.assertEqual((ch["total"]["abs"], ch["total"]["pct"], ch["uniqueCompanies"]["abs"], ch["uniqueCompanies"]["pct"]), (0, 0.0, 1, 100.0))
+            self.assertEqual(len(cmp_[0]["daily"]), 31)
+            self.assertEqual(c.get("/api/analytics/compare?months=2026-10").status_code, 400)
+            self.assertEqual(c.get("/api/analytics/compare?months=2026-10,2025-01").status_code, 400)
+            self.assertEqual(c.get("/api/analytics/report?from=2026-1").status_code, 400)
+            ru = c.get("/api/analytics/rank/users?from=all").json
+            self.assertEqual((ru["totalRows"], ru["rows"][0]["total"], ru["rows"][0]["companies"]), (3, 4, 2))
+            self.assertEqual(c.get("/api/analytics/rank/users?from=all&sort=companies&pageSize=1&page=2").json["rows"][0]["rank"], 2)
+            rc = c.get("/api/analytics/rank/companies?from=2026-11&to=2026-11&search=SCB").json
+            self.assertEqual([x["jid"] for x in rc["rows"]], ["0107536000102"])
+            co = c.get("/api/analytics/company?jid=0107546000164&from=all").json
+            self.assertEqual((co["name"], co["totals"]["total"], co["totals"]["uniqueUsers"]), ("GMM", 3, 2))
+            self.assertEqual([m["total"] for m in co["monthly"]], [2, 1])
+            self.assertEqual(c.get("/api/analytics/company?jid=999").status_code, 404)
+            self.assertEqual(c.get("/api/analytics/company?jid=a%20b").status_code, 400)
+            uc = c.get(f"/api/analytics/user/companies?key={ru['rows'][0]['userKey']}&from=all").json
+            self.assertEqual({x["jid"]: x["total"] for x in uc}, {"0107546000164": 2, "0107536000102": 1})
+            csv = c.get("/api/analytics/export/rank-companies?from=all").get_data(as_text=True)
+            self.assertIn("0107546000164", csv)
+            self.assertIn("Unique companies", c.get("/api/analytics/export/rank-users?from=2026-10&to=2026-10").get_data(as_text=True))
+            before = (c.get("/api/analytics/report?from=all&top=50").json, c.get("/api/analytics/company?jid=0107546000164&from=all").json)
+            days, _ = sa.delete_old_raw(db, "2026-12-31")                     # ลบ raw ทั้งหมด -> สถิติย้อนหลังต้องเท่าเดิม
+            self.assertEqual(days, 4)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM SearchEvent").fetchone()[0], 0)
+            db.close()
+            svc._CACHE.clear()
+            after = (c.get("/api/analytics/report?from=all&top=50").json, c.get("/api/analytics/company?jid=0107546000164&from=all").json)
+            self.assertEqual(after, before)
+            c.post("/api/users", json={"username": "op-mi", "password": "password1", "role": "operator"})
+            self.assertEqual(self.login("op-mi", "password1"), 200)
+            for url in ("/api/analytics/periods", "/api/analytics/report", "/api/analytics/rank/companies", "/api/analytics/export/rank-users"):
+                self.assertEqual(c.get(url).status_code, 403, url)
+        finally:
+            sa.HOST_ROOT, sa.MOUNT_ROOT, svc.HOST_ROOT, svc.MOUNT_ROOT, svc.DB_FILE = old
+            svc._CACHE.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

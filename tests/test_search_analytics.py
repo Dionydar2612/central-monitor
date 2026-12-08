@@ -119,6 +119,8 @@ def snapshot(db):
         "dc": q("SELECT day,category,total,uniqueUsers FROM DailyCategorySummary ORDER BY 1,2"),
         "mu": q("SELECT month,userKey,kind,total,activeDays FROM MonthlyUserSummary ORDER BY 1,2,3"),
         "mk": q("SELECT month,category,normalizedKeyword,total,uniqueUsers FROM MonthlyKeywordSummary ORDER BY 1,2,3"),
+        "dco": q("SELECT day,jid,companyName,total,success,failed,uniqueUsers,firstSearchedAt,lastSearchedAt FROM DailyCompanySummary ORDER BY 1,2"),
+        "duco": q("SELECT day,userKey,jid,total FROM DailyUserCompanySummary ORDER BY 1,2,3"),
     }
 
 
@@ -174,6 +176,38 @@ class Store(unittest.TestCase):
         kw = self.db.execute("SELECT category, total FROM DailyKeywordSummary WHERE day='2026-11-24' ORDER BY category").fetchall()
         self.assertEqual(kw, [("company", 1), ("company+news+person+procurement", 1)])
 
+    def test_company_summary(self):
+        """บริษัท (JID): การค้นหา 1 ครั้ง (หลาย API) ที่มี jid ใน call ใดก็ได้ = บริษัทนั้น 1 ครั้ง · ผู้ใช้ไม่ซ้ำต่อบริษัท"""
+        gmm = "/api/company/search-juristicpersoninfo?q=GMM&jid=0107546000164"
+        evs = [ev(t="10/Oct/2026:03:00:00 +0000", uri="/api/news/search?q=GMM"),           # call แรกของ action ไม่มี jid
+               ev(t="10/Oct/2026:03:00:01 +0000", uri=gmm),                                  # call ที่ 2 มี jid -> action นี้ = GMM
+               ev(t="10/Oct/2026:05:00:00 +0000", ip="10.0.0.9", uri=gmm, status=500),
+               ev(t="10/Oct/2026:06:00:00 +0000", uri=gmm),
+               ev(t="10/Oct/2026:07:00:00 +0000", uri="/api/people/search-personinfo?q=x")]  # ไม่มี jid -> ไม่นับบริษัท
+        sa.insert_events(self.db, evs)
+        aggregate_all(self.db)
+        dco = self.db.execute("SELECT jid, companyName, total, success, failed, uniqueUsers FROM DailyCompanySummary").fetchall()
+        self.assertEqual(dco, [("0107546000164", "GMM", 3, 2, 1, 2)])
+        duco = dict(self.db.execute("SELECT userKey, total FROM DailyUserCompanySummary").fetchall())
+        self.assertEqual(duco, {"ip:171.100.1.2": 2, "ip:10.0.0.9": 1})
+
+    def test_action_jid_migration(self):
+        """DB เดิม (ยังไม่มี actionJid) -> เปิดใหม่: เติม actionJid จาก raw + สรุปวันใหม่ -> มีสถิติบริษัท"""
+        sa.insert_events(self.db, seed_events())
+        aggregate_all(self.db)
+        want = snapshot(self.db)
+        self.db.execute("DROP INDEX IF EXISTS SearchEvent_actionJid")
+        self.db.execute("ALTER TABLE SearchEvent DROP COLUMN actionJid")
+        self.db.execute("DELETE FROM DailyCompanySummary")
+        self.db.execute("DELETE FROM DailyUserCompanySummary")
+        self.db.commit()
+        self.db.close()
+        self.db = sa.connect(os.path.join(self.tmp, "a.db"))
+        self.assertTrue(sa.dirty_days(self.db))
+        aggregate_all(self.db)
+        self.assertEqual(snapshot(self.db), want)
+        self.assertTrue(want["dco"])
+
     def test_retention_keeps_summaries(self):
         sa.insert_events(self.db, seed_events())
         aggregate_all(self.db)
@@ -186,6 +220,9 @@ class Store(unittest.TestCase):
         after = snapshot(self.db)
         self.assertEqual([r for r in after["du"] if r[0] < "2026-10-03"], [r for r in before["du"] if r[0] < "2026-10-03"])
         aggregate_all(self.db)                                   # เดือน ต.ค. สรุปใหม่ได้โดยไม่มี raw ของ 1-2 ต.ค.
+        old_co = [r for r in before["dco"] if r[0] < "2026-10-03"]
+        self.assertTrue(old_co)
+        self.assertEqual([r for r in snapshot(self.db)["dco"] if r[0] < "2026-10-03"], old_co)   # สถิติบริษัทไม่หายเมื่อลบ raw
         mu = [r for r in snapshot(self.db)["mu"] if r[0] == "2026-10" and r[1] == "ip:171.100.1.2"][0]
         self.assertEqual(mu[3], 3)
         self.assertIn("2026-10-01", sa.finalized_days(self.db))

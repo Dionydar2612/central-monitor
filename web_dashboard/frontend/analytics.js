@@ -1,15 +1,15 @@
 /* =====================================================================
    analytics.js - หน้า User Analytics (analytics.html) · admin เท่านั้น
-     ภาพรวม   : ยอดค้นหา / ผู้ใช้ / สำเร็จ / Error / ถูกปฏิเสธ + กราฟรายวัน (แยกสถานะ) / รายเดือน / หมวด / อันดับ
+     รายเดือน : Monthly Search Intelligence (analytics-monthly.js) เดือนเดียว / ช่วงเดือน / เทียบเดือน / ทั้งหมด + หน้าบริษัท
+     รายวัน   : ยอดค้นหา / ผู้ใช้ / สำเร็จ / Error / ถูกปฏิเสธ + กราฟรายวัน (แยกสถานะ) / รายเดือน / หมวด / อันดับ
      ผู้ใช้    : ตาราง ค้นหา / เรียง / แบ่งหน้า / Export CSV -> คลิก = รายละเอียดผู้ใช้ (สถิติ + คำค้น + ประวัติ raw)
-     รายเดือน : ทุกเดือน + เทียบเดือนก่อน -> คลิก = รายละเอียดเดือน + Export
      ตั้งค่า   : ไฟล์ log (เลือกจาก path) · ซิงก์ทุกกี่นาที · เก็บ raw กี่วัน · เปิด / ปิด
    ข้อมูลทั้งหมดอ่านจากสถิติที่ central-puller สรุปไว้ (ไม่คำนวณจาก log ตอนเปิดหน้า)
    ===================================================================== */
 "use strict";
 const $ = id => document.getElementById(id);
-const A = { tab: "overview", user: null, month: null, from: "", to: "", touched: false, status: null, rk: 0,
-            users: { search: "", sort: "total", page: 1 }, hist: { page: 1, kind: "search" }, mpage: 1 };
+const A = { tab: "monthly", user: null, company: null, from: "", to: "", touched: false, status: null, rk: 0,
+            users: { search: "", sort: "total", page: 1 }, hist: { page: 1, kind: "search" } };
 const COLOR = { success: "#10c27a", noResult: "#8fa0c2", unknown: "#c3d3ee", denied: "#f5a524", failed: "#e5484d" };
 const LABEL = { success: "สำเร็จ", noResult: "ไม่พบผล", unknown: "ไม่ทราบ", denied: "ถูกปฏิเสธ", failed: "Error" };
 const ORDER = ["success", "noResult", "unknown", "denied", "failed"];
@@ -157,17 +157,18 @@ function syncRange() {
 /* ---------- แท็บ ---------- */
 async function render() {
     const main = $("anMain");
-    $("anTabs").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === A.tab && !A.user)));
+    $("anTabs").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === A.tab && !A.user && !A.company)));
     $("anRange").hidden = !(A.user || A.tab === "overview" || A.tab === "users");
     const token = ++A.seq;
     const done = html => { if (token === A.seq) main.innerHTML = html; };
-    if (!main.innerHTML || main.dataset.view !== `${A.tab}|${A.user}`) main.innerHTML = skel(6);
-    main.dataset.view = `${A.tab}|${A.user}`;
+    if (!main.innerHTML || main.dataset.view !== `${A.tab}|${A.user}|${A.company}`) main.innerHTML = skel(6);
+    main.dataset.view = `${A.tab}|${A.user}|${A.company}`;
     try {
         if (A.user) done(await viewUser());
         else if (A.tab === "overview") done(await viewOverview());
         else if (A.tab === "users") done(await viewUsers());
-        else if (A.tab === "monthly") done(await viewMonthly());
+        else if (A.company) done(await viewCompany());
+        else if (A.tab === "monthly") done(await viewIntel());
         else done(await viewSettings());
     } catch (e) { done(errBox(e)); }
 }
@@ -205,10 +206,12 @@ async function viewUsers() {
 }
 
 async function viewUser() {
+    let comps = [];
     const [d, h] = await Promise.all([
         api("GET", `/api/analytics/user?${qs({ key: A.user, from: A.from, to: A.to })}`),
         api("GET", `/api/analytics/user/history?${qs({ key: A.user, page: A.hist.page, kind: A.hist.kind })}`),
-    ]);
+        api("GET", `/api/analytics/user/companies?${qs({ key: A.user, from: A.from.slice(0, 7), to: A.to.slice(0, 7) })}`).catch(() => []),
+    ]).then(([a, b, c]) => { comps = c; return [a, b]; });
     const t = d.totals, u = d.user;
     const head = `<button type="button" class="st-btn sm an-back" id="anBack">‹ กลับ</button><div class="an-head"><h2>${esc(u.name)}</h2>`
         + (u.identity === "ESTIMATED_IP" ? `<span class="an-tag" title="log ไม่มีข้อมูลผู้ใช้ จึงนับตาม IP: หลายคนหลัง NAT เดียวกันรวมเป็นคนเดียว">ประมาณการจาก IP</span>` : `<span class="an-tag">ยืนยันแล้ว</span>`)
@@ -226,34 +229,8 @@ async function viewUser() {
         { label: "วันที่ใช้งาน", value: fmt(t.activeDays), sub: `ค้นหาล่าสุด ${when(t.lastSearch)}` },
     ])
         + `<div class="an-two">${sec("รายวัน", statusColumns(statusRows(d.daily, r => ddmm(r.day)), 560))}${sec("รายเดือน (ทั้งหมด)", monthLine(d.monthly.map(m => ({ label: monthName(m.month), value: m.total })), 560))}</div>`
+        + (comps.length ? sec("บริษัทที่ค้นหา", hbars2(comps.map(c => ({ label: c.name, value: c.total, sub: c.jid, attr: `data-jid="${esc(c.jid)}"` })))) : "")
         + sec("คำค้นที่ใช้บ่อย", kwTable(d.keywords)) + sec("ประวัติการค้นหาล่าสุด", hist, histTools);
-}
-
-async function viewMonthly() {
-    const list = await api("GET", "/api/analytics/monthly");
-    if (!list.length) return empty("ยังไม่มีสถิติรายเดือน (รอการซิงก์ครั้งแรก)");
-    const cur = A.month || list[0].month;
-    const d = await api("GET", `/api/analytics/monthly/${cur}?page=${A.mpage}`);
-    const delta = (a, b) => a != null && b ? `${a >= b ? "▲" : "▼"} ${Math.abs(Math.round(((a - b) / b) * 1000) / 10)}% จากเดือนก่อน` : "";
-    const all = sec("ทุกเดือน", monthLine([...list].reverse().map(m => ({ label: monthName(m.month), value: m.total })))
-        + `<div class="tblw"><table><thead><tr><th>เดือน</th>${STATUS_HEAD}<th class="num">ผู้ใช้</th><th class="num">อัตราสำเร็จ</th><th class="num">เทียบเดือนก่อน</th></tr></thead><tbody>`
-        + list.map(m => `<tr class="an-click${m.month === cur ? " sel" : ""}" data-month="${m.month}"><td><b>${monthName(m.month)}</b></td>${statusCells(m)}<td class="num">${fmt(m.activeUsers)}</td><td class="num">${pct(m.successRate)}</td>`
-            + `<td class="num ${m.change == null ? "" : m.change >= 0 ? "ok" : "bad"}">${m.change == null ? "-" : `${m.change >= 0 ? "+" : ""}${m.change}%`}</td></tr>`).join("") + `</tbody></table></div>`);
-    const s = d.summary, p = d.previous;
-    return all + `<div class="an-tools"><h2 class="an-h">${monthName(d.month)}</h2><button type="button" class="st-btn" id="anMonthCsv" data-m="${d.month}">Export รายงานเดือนนี้ (CSV)</button></div>`
-        + kpis([
-            { label: "การค้นหา", value: fmt(s.total), sub: delta(s.total, p && p.total) },
-            { label: "ผู้ใช้ (ประมาณการ)", value: fmt(s.activeUsers), sub: delta(s.activeUsers, p && p.activeUsers) },
-            { label: "อัตราสำเร็จ", value: pct(s.successRate), sub: p ? `เดือนก่อน ${pct(p.successRate)}` : "", tone: "ok" },
-            { label: "Error", value: fmt(s.failed), tone: s.failed ? "bad" : "" },
-            { label: "ถูกปฏิเสธ", value: fmt(s.denied), tone: s.denied ? "wr" : "" },
-        ])
-        + `<div class="an-two">${sec("รายวันในเดือน", statusColumns(statusRows(d.daily, r => r.day.slice(8)), 560))}`
-        + sec("การเรียก API แยกหมวด", hbars(d.byCategory.map(c => ({ label: c.label, value: c.total, sub: `สำเร็จ ${pct(c.successRate)}` })))) + `</div>`
-        + sec("คำค้นยอดนิยมของเดือน", kwTable(d.keywords, true))
-        + sec("ผู้ใช้ในเดือนนี้", `<div class="tblw"><table><thead><tr><th>ผู้ใช้</th>${STATUS_HEAD}<th class="num">วันที่ใช้งาน</th><th>ค้นหาล่าสุด</th></tr></thead><tbody>`
-            + d.users.map(u => `<tr class="an-click" data-user="${esc(u.userKey)}"><td><b>${esc(u.name)}</b></td>${statusCells(u)}<td class="num">${fmt(u.activeDays)}</td><td>${when(u.lastSearch)}</td></tr>`).join("")
-            + `</tbody></table></div>` + pager(A.mpage, 50, s.activeUsers, "mpage"));
 }
 
 /* ---------- ตั้งค่า: ไฟล์ log (เลือกจาก path) / รอบซิงก์ / retention ---------- */
@@ -311,7 +288,7 @@ async function openBrowse(path) {
 
 /* ---------- เหตุการณ์ ---------- */
 function bind() {
-    $("anTabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; A.tab = b.dataset.tab; A.user = null; A.month = null; history.replaceState(null, "", `/analytics?tab=${A.tab}`); render(); };
+    $("anTabs").onclick = e => { const b = e.target.closest("button"); if (!b) return; A.tab = b.dataset.tab; A.user = null; A.company = null; history.replaceState(null, "", `/analytics?tab=${A.tab}`); render(); };
     $("anRange").onclick = e => { const b = e.target.closest("button"); if (!b) return; A.touched = true; A.from = minusDays(A.to, Number(b.dataset.d) - 1); syncRange(); render(); };
     $("anFrom").onchange = () => { if ($("anFrom").value) { A.touched = true; A.from = $("anFrom").value; syncRange(); render(); } };
     $("anTo").onchange = () => { if ($("anTo").value) { A.touched = true; A.to = $("anTo").value; syncRange(); render(); } };
@@ -335,14 +312,14 @@ function bind() {
     };
     $("anMain").addEventListener("click", e => {
         const t = e.target;
-        const u = t.closest("[data-user]"); if (u) { A.user = u.dataset.user; A.hist = { page: 1, kind: "search" }; window.scrollTo(0, 0); render(); return; }
-        const m = t.closest("[data-month]"); if (m) { A.month = m.dataset.month; A.mpage = 1; render(); return; }
-        if (t.id === "anBack") { A.user = null; render(); return; }
+        const u = t.closest("[data-user]");
+        if (u && A.tab === "monthly") { const r = miRange(); if (r) { A.from = r.from; A.to = r.to; A.touched = true; syncRange(); } }
+        if (u) { A.user = u.dataset.user; A.hist = { page: 1, kind: "search" }; window.scrollTo(0, 0); render(); return; }
+        if (t.id === "anBack") { if (A.user) A.user = null; else A.company = null; render(); return; }
+        if (miClick(t)) return;
         if (t.dataset.upage) { A.users.page = Number(t.dataset.upage); render(); return; }
         if (t.dataset.hpage) { A.hist.page = Number(t.dataset.hpage); render(); return; }
-        if (t.dataset.mpage) { A.mpage = Number(t.dataset.mpage); render(); return; }
         if (t.id === "anUserCsv") { download(`/api/analytics/export/users?${qs({ from: A.from, to: A.to })}`); return; }
-        if (t.id === "anMonthCsv") { download(`/api/analytics/export/monthly?month=${t.dataset.m}`); return; }
         if (t.id === "anSrcAdd") { const box = $("anSrcs"); box.insertAdjacentHTML("beforeend", srcRow({ name: "", path: "" }, box.children.length)); return; }
         if (t.classList.contains("an-del")) { t.closest(".an-src").remove(); return; }
         if (t.classList.contains("an-pick")) { pickTarget = t.closest(".an-src"); const v = pickTarget.querySelector(".an-spath").value.trim(); openBrowse(v ? v.replace(/\/[^/]*$/, "") || "/" : ""); return; }
@@ -350,9 +327,12 @@ function bind() {
     });
     let qt;
     $("anMain").addEventListener("input", e => {
+        const refocus = id => { clearTimeout(qt); qt = setTimeout(() => render().then(() => { const i = $(id); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }), 350); };
+        if (miInput(e.target, refocus)) return;
         if (e.target.id === "anUserQ") { clearTimeout(qt); qt = setTimeout(() => { A.users.search = e.target.value; A.users.page = 1; render().then(() => { const i = $("anUserQ"); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }); }, 350); }
     });
     $("anMain").addEventListener("change", e => {
+        if (miChange(e.target)) return;
         if (e.target.id === "anUserSort") { A.users.sort = e.target.value; A.users.page = 1; render(); }
         if (e.target.id === "anHistKind") { A.hist = { page: 1, kind: e.target.value }; render(); }
     });

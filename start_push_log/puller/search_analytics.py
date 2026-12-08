@@ -357,7 +357,7 @@ CREATE TABLE IF NOT EXISTS SearchEvent (
   category TEXT NOT NULL, kind TEXT NOT NULL, originalQuery TEXT, normalizedQuery TEXT, jid TEXT,
   httpStatus INTEGER NOT NULL, searchStatus TEXT NOT NULL, resultCount INTEGER, responseSize INTEGER,
   browser TEXT, os TEXT, searchedAt TEXT NOT NULL, day TEXT NOT NULL,
-  actionId TEXT, isPrimary INTEGER NOT NULL DEFAULT 0, actionStatus TEXT, actionCategories TEXT);
+  actionId TEXT, isPrimary INTEGER NOT NULL DEFAULT 0, actionStatus TEXT, actionCategories TEXT, actionJid TEXT);
 CREATE INDEX IF NOT EXISTS SearchEvent_day ON SearchEvent(day);
 CREATE INDEX IF NOT EXISTS SearchEvent_user ON SearchEvent(userKey, searchedAt);
 CREATE TABLE IF NOT EXISTS DailyUserSummary (day TEXT NOT NULL, userKey TEXT NOT NULL, identity TEXT NOT NULL,
@@ -370,6 +370,13 @@ CREATE TABLE IF NOT EXISTS DailyUserKeywordSummary (day TEXT NOT NULL, userKey T
 CREATE INDEX IF NOT EXISTS DailyUserKeywordSummary_user ON DailyUserKeywordSummary(userKey, day);
 CREATE TABLE IF NOT EXISTS DailyKeywordSummary (day TEXT NOT NULL, category TEXT NOT NULL, normalizedKeyword TEXT NOT NULL,
   displayKeyword TEXT, {COUNT_COLS}, uniqueUsers INTEGER NOT NULL, PRIMARY KEY (day, category, normalizedKeyword));
+CREATE TABLE IF NOT EXISTS DailyCompanySummary (day TEXT NOT NULL, jid TEXT NOT NULL, companyName TEXT,
+  {COUNT_COLS}, uniqueUsers INTEGER NOT NULL, firstSearchedAt TEXT NOT NULL, lastSearchedAt TEXT NOT NULL, PRIMARY KEY (day, jid));
+CREATE INDEX IF NOT EXISTS DailyCompanySummary_jid ON DailyCompanySummary(jid, day);
+CREATE TABLE IF NOT EXISTS DailyUserCompanySummary (day TEXT NOT NULL, userKey TEXT NOT NULL, jid TEXT NOT NULL,
+  total INTEGER NOT NULL, lastSearchedAt TEXT NOT NULL, PRIMARY KEY (day, userKey, jid));
+CREATE INDEX IF NOT EXISTS DailyUserCompanySummary_jid ON DailyUserCompanySummary(jid, day);
+CREATE INDEX IF NOT EXISTS DailyUserCompanySummary_user ON DailyUserCompanySummary(userKey, day);
 CREATE TABLE IF NOT EXISTS DailyCategorySummary (day TEXT NOT NULL, category TEXT NOT NULL, kind TEXT NOT NULL,
   {COUNT_COLS}, uniqueUsers INTEGER NOT NULL, PRIMARY KEY (day, category));
 CREATE TABLE IF NOT EXISTS MonthlyUserSummary (month TEXT NOT NULL, userKey TEXT NOT NULL, identity TEXT NOT NULL,
@@ -410,6 +417,13 @@ def connect(path=None):
         if c not in cols:                               # DB รุ่นก่อน -> เพิ่มคอลัมน์
             db.execute(f"ALTER TABLE SearchEvent ADD COLUMN {c} {t}")
     db.execute("CREATE INDEX IF NOT EXISTS SearchEvent_action ON SearchEvent(userKey, kind, isPrimary, searchedAt)")
+    db.execute("CREATE INDEX IF NOT EXISTS SearchEvent_actionId ON SearchEvent(actionId)")
+    if "actionJid" not in cols:
+        # รุ่นก่อนยังไม่มีบริษัท (JID) ต่อการค้นหา -> เติมจาก raw ที่ยังมี แล้วให้สรุปวันเหล่านั้นใหม่
+        db.execute("ALTER TABLE SearchEvent ADD COLUMN actionJid TEXT")
+        db.execute("""UPDATE SearchEvent SET actionJid=(SELECT MAX(e2.jid) FROM SearchEvent e2 WHERE e2.actionId=SearchEvent.actionId)
+            WHERE isPrimary=1""")
+        mark_dirty(db, [r[0] for r in db.execute("SELECT DISTINCT day FROM SearchEvent")])
     return db
 
 
@@ -452,7 +466,8 @@ def _find_action(db, actions, e):
         ORDER BY searchedAt DESC LIMIT 1""", (e["userKey"], key[1], lo, e["searchedAt"])).fetchone()
     if not row:
         return None
-    a = {"rowid": row[0], "id": row[1], "start": _ts(row[2]), "status": row[3], "cats": set((row[4] or "").split("+")) - {""}, "day": row[5]}
+    a = {"rowid": row[0], "id": row[1], "start": _ts(row[2]), "status": row[3], "cats": set((row[4] or "").split("+")) - {""},
+         "day": row[5], "jid": db.execute("SELECT actionJid FROM SearchEvent WHERE id=?", (row[0],)).fetchone()[0]}
     actions[key] = a
     return a
 
@@ -461,32 +476,33 @@ def insert_events(db, events, actions=None):
     """INSERT OR IGNORE (sourceEventId unique) -> จำนวน call ที่เพิ่มจริง · รวม call เป็น action · วันที่มีของใหม่ = ต้องสรุปใหม่"""
     actions = {} if actions is None else actions
     added, days = 0, set()
-    cols = EVENT_COLS + ("actionId", "isPrimary", "actionStatus", "actionCategories")
+    cols = EVENT_COLS + ("actionId", "isPrimary", "actionStatus", "actionCategories", "actionJid")
     sql = f"INSERT OR IGNORE INTO SearchEvent ({','.join(cols)}) VALUES ({','.join('?' * len(cols))})"
     for e in events:
         base = tuple(e[c] for c in EVENT_COLS)
         if e["kind"] != "search":
-            if db.execute(sql, base + (None, 0, None, None)).rowcount > 0:
+            if db.execute(sql, base + (None, 0, None, None, None)).rowcount > 0:
                 added += 1
                 days.add(e["day"])
             continue
         a = _find_action(db, actions, e)
         if a:
-            if db.execute(sql, base + (a["id"], 0, None, None)).rowcount == 0:
+            if db.execute(sql, base + (a["id"], 0, None, None, None)).rowcount == 0:
                 continue
             a["cats"].add(e["category"])
             if STATUS_RANK.get(e["searchStatus"], 0) > STATUS_RANK.get(a["status"], 0):
                 a["status"] = e["searchStatus"]
-            db.execute("UPDATE SearchEvent SET actionStatus=?, actionCategories=? WHERE id=?",
-                       (a["status"], "+".join(sorted(a["cats"])), a["rowid"]))
+            a["jid"] = a.get("jid") or e["jid"]
+            db.execute("UPDATE SearchEvent SET actionStatus=?, actionCategories=?, actionJid=? WHERE id=?",
+                       (a["status"], "+".join(sorted(a["cats"])), a["jid"], a["rowid"]))
             days.update((e["day"], a["day"]))
         else:
-            cur = db.execute(sql, base + (e["sourceEventId"], 1, e["searchStatus"], e["category"]))
+            cur = db.execute(sql, base + (e["sourceEventId"], 1, e["searchStatus"], e["category"], e["jid"]))
             if cur.rowcount == 0:
                 continue
             actions[(e["userKey"], e["normalizedQuery"] or "")] = {
                 "rowid": cur.lastrowid, "id": e["sourceEventId"], "start": _ts(e["searchedAt"]),
-                "status": e["searchStatus"], "cats": {e["category"]}, "day": e["day"]}
+                "status": e["searchStatus"], "cats": {e["category"]}, "day": e["day"], "jid": e["jid"]}
             days.add(e["day"])
         added += 1
     mark_dirty(db, days)
@@ -515,6 +531,15 @@ def aggregate_day(db, day, now=None):
     db.execute(f"""INSERT INTO DailyKeywordSummary (day, category, normalizedKeyword, displayKeyword, {COUNTS}, uniqueUsers)
         SELECT day, category, normalizedKeyword, MIN(displayKeyword), {SUMS}, COUNT(*)
         FROM DailyUserKeywordSummary WHERE day=? GROUP BY day, category, normalizedKeyword""", (day,))
+    # บริษัท (JID) ที่ถูกค้นหา: การค้นหาที่มี jid (ผู้ใช้เลือกบริษัทเฉพาะ) · ชื่อ = คำค้นของการค้นหานั้น
+    db.execute("DELETE FROM DailyCompanySummary WHERE day=?", (day,))
+    db.execute(f"""INSERT INTO DailyCompanySummary (day, jid, companyName, {COUNTS}, uniqueUsers, firstSearchedAt, lastSearchedAt)
+        SELECT day, actionJid, MAX(originalQuery), COUNT(*), {ACTION_STATUS_SQL}, COUNT(DISTINCT userKey), MIN(searchedAt), MAX(searchedAt)
+        FROM {ACTIONS} WHERE kind='search' AND actionJid IS NOT NULL GROUP BY day, actionJid""", (day,))
+    db.execute("DELETE FROM DailyUserCompanySummary WHERE day=?", (day,))
+    db.execute(f"""INSERT INTO DailyUserCompanySummary (day, userKey, jid, total, lastSearchedAt)
+        SELECT day, userKey, actionJid, COUNT(*), MAX(searchedAt)
+        FROM {ACTIONS} WHERE kind='search' AND actionJid IS NOT NULL GROUP BY day, userKey, actionJid""", (day,))
     db.execute("DELETE FROM DailyCategorySummary WHERE day=?", (day,))
     db.execute(f"""INSERT INTO DailyCategorySummary (day, category, kind, {COUNTS}, uniqueUsers)
         SELECT day, category, MAX(kind), COUNT(*), {STATUS_SQL}, COUNT(DISTINCT userKey)
