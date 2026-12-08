@@ -17,7 +17,8 @@ COPY . .
 RUN npx prisma generate
 RUN pnpm run build
 # ทดสอบ User Analytics (parse / สรุป / retention / สิทธิ์) กับ SQLite จริง · ไม่ผ่าน = build ไม่ผ่าน
-RUN node --test test/analytics.test.js
+# better-sqlite3 เป็น native module: บางครั้ง pnpm install ไม่ได้ build ไฟล์ .node ให้ -> build ให้แน่ใจก่อนทดสอบ
+RUN pnpm rebuild better-sqlite3 && node --test test/analytics.test.js
 RUN pnpm prune --prod
 
 # --- หน้าเว็บ (React/Vite) -> /app/public ให้ backend เสิร์ฟเองที่พอร์ตเดียวกัน (ไม่ต้องมี nginx แยก) ---
