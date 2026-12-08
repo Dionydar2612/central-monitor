@@ -1,9 +1,9 @@
 /*
   analytics-monthly.js - แท็บ "รายเดือน" ของ User Analytics (สรุปประจำเดือน ดูย้อนหลัง)
-    เดือนเดียว : ตัวเลขหลัก 3 ตัว (เทียบเดือนก่อน) + ผู้ใช้ Top 10 + บริษัท Top 10 + ตารางสรุปทุกเดือน (คลิก = เปิดเดือนนั้น)
+    เดือนเดียว : ตัวเลขหลัก 3 ตัว (เทียบเดือนก่อน) + ผู้ค้นหา (IP) Top 10 + บริษัท Top 10 + ตารางสรุปทุกเดือน (คลิก = เปิดเดือนนั้น)
     เทียบเดือน : ตารางตัวชี้วัด + Top 5 ของแต่ละเดือน
     ทั้งหมด    : ตัวเลขหลัก + กราฟปริมาณรายเดือน + Top 10
-    ดูทั้งหมด  : ตารางอันดับเต็ม (ผู้ใช้ / บริษัท) เรียง / ค้นหา / แบ่งหน้า / CSV · หน้าบริษัท (JID)
+    ดูทั้งหมด  : ตารางอันดับเต็ม (ผู้ค้นหา / บริษัท) เรียง / ค้นหา / แบ่งหน้า / CSV · หน้าบริษัท (JID)
   ข้อมูล: /api/analytics/summaries · summary/<เดือน> (สรุปที่ puller บันทึกถาวรใน MonthlySummary)
           report?from=all · compare · rank/* · company (analytics_service.py)
   ใช้ helper จาก analytics.js (esc, fmt, api, kpis, sec, pager ...) -> ไฟล์นี้โหลดก่อน analytics.js และถูกเรียกตอน render เท่านั้น
@@ -85,13 +85,13 @@ function mainKpis(k, prev) {
     const sub = (key, rate) => prev ? change(k[key], prev[key], rate) : "";
     return kpis([
         { label: "การค้นหา", value: fmt(k.total), sub: sub("total") },
-        { label: "ผู้ใช้", value: fmt(k.activeUsers), sub: sub("activeUsers") },
+        { label: "ผู้ค้นหา (IP)", value: fmt(k.activeUsers), sub: sub("activeUsers") },
         { label: "บริษัท (ไม่ซ้ำ)", value: fmt(k.uniqueCompanies), sub: sub("uniqueCompanies") },
     ]);
 }
 function topTwo(users, companies) {
     const more = kind => `<button type="button" class="st-btn sm" data-rank="${kind}">ดูทั้งหมด</button>`;
-    return `<div class="an-two">${sec("ผู้ใช้ Top 10", hbars2(users.map(u => ({ label: u.name, value: u.total, sub: `${fmt(u.companies)} บริษัท`, attr: userAttr(u) }))), more("users"))}`
+    return `<div class="an-two">${sec("ผู้ค้นหา (IP) Top 10", hbars2(users.map(u => ({ label: u.name, value: u.total, sub: `${fmt(u.companies)} บริษัท`, attr: userAttr(u) }))), more("users"))}`
         + sec("บริษัท Top 10", hbars2(companies.map(c => ({ label: c.name, value: c.total, sub: `${fmt(c.uniqueUsers)} ผู้ค้นหา`, attr: compAttr(c) }))), more("companies")) + `</div>`;
 }
 function miBar(p) {
@@ -131,7 +131,7 @@ async function viewMonth() {
     const head = `<div class="an-head"><h2>สรุปเดือน${esc(monthLong(d.month))}</h2>${incompleteTag(d)}`
         + `<button type="button" class="st-btn sm an-right" id="miSumCsv">Export CSV</button></div>`;
     const body = !k.total ? `<p class="an-note">ไม่มีการค้นหาในเดือนนี้</p>` : topTwo(d.topUsers, d.topCompanies);
-    const hist = `<div class="tblw"><table><thead><tr><th>เดือน</th><th class="num">การค้นหา</th><th class="num">ผู้ใช้</th><th class="num">บริษัท</th><th>ผู้ใช้อันดับ 1</th><th>บริษัทอันดับ 1</th></tr></thead><tbody>`
+    const hist = `<div class="tblw"><table><thead><tr><th>เดือน</th><th class="num">การค้นหา</th><th class="num">ผู้ค้นหา (IP)</th><th class="num">บริษัท</th><th>ผู้ค้นหาอันดับ 1</th><th>บริษัทอันดับ 1</th></tr></thead><tbody>`
         + list.map(m => `<tr class="an-click${m.month === d.month ? " sel" : ""}" data-gomonth="${m.month}"><td><b>${monthName(m.month)}</b>${m.complete ? "" : " *"}</td>`
             + `<td class="num">${fmt(m.kpis.total)}</td><td class="num">${fmt(m.kpis.activeUsers)}</td><td class="num">${fmt(m.kpis.uniqueCompanies)}</td>`
             + `<td>${m.topUser ? `${esc(m.topUser.name)} <small class="an-mut">${fmt(m.topUser.total)}</small>` : "-"}</td>`
@@ -145,35 +145,35 @@ async function viewAll(p) {
     const s = d.series;
     return `<div class="an-head"><h2>ทั้งหมด</h2><small>${dmy(p.dataFrom)} – ${dmy(p.dataTo)}</small></div>` + mainKpis(d.kpis)
         + sec("การค้นหารายเดือน", vbars(s.map(x => ({ label: monthName(x.month), value: x.total, dim: !x.complete, attr: `data-gomonth="${x.month}"`,
-            tip: `${monthLong(x.month)}: ${fmt(x.total)} ครั้ง · ผู้ใช้ ${fmt(x.activeUsers)} · บริษัท ${fmt(x.uniqueCompanies)}` }))))
+            tip: `${monthLong(x.month)}: ${fmt(x.total)} ครั้ง · ผู้ค้นหา ${fmt(x.activeUsers)} · บริษัท ${fmt(x.uniqueCompanies)}` }))))
         + topTwo(d.topUsers, d.topCompanies);
 }
 
 /* ---------- เทียบหลายเดือน ---------- */
 async function viewCompare() {
     const ms = (await api("GET", `/api/analytics/compare?months=${MI.months.join(",")}`)).months;
-    const ROWS = [["total", "การค้นหา"], ["activeUsers", "ผู้ใช้"], ["uniqueCompanies", "บริษัท (ไม่ซ้ำ)"], ["failed", "Error"]];
+    const ROWS = [["total", "การค้นหา"], ["activeUsers", "ผู้ค้นหา (IP)"], ["uniqueCompanies", "บริษัท (ไม่ซ้ำ)"], ["failed", "Error"]];
     const table = `<div class="tblw"><table class="an-cmp"><thead><tr><th></th>${ms.map((x, i) => `<th class="num">${monthName(x.month)}${x.complete ? "" : " *"}</th>${i ? `<th class="num an-chg">เปลี่ยนแปลง</th>` : ""}`).join("")}</tr></thead><tbody>`
         + ROWS.map(([key, lab]) => `<tr><td>${lab}</td>${ms.map((x, i) => `<td class="num"><b>${key === "successRate" ? pct(x.kpis[key]) : fmt(x.kpis[key])}</b></td>`
             + (i ? deltaCell(diff(x.kpis[key], ms[i - 1].kpis[key]), key === "successRate", key === "failed") : "")).join("")}</tr>`).join("")
         + `</tbody></table></div>`;
     const tops = (key, attr) => `<div class="an-cmpgrid">${ms.map((x, i) => `<div><h3><i style="background:${CAT[i % CAT.length]}"></i>${monthName(x.month)}</h3>`
         + (x[key].length ? `<ol>${x[key].map(r => `<li class="an-click" ${attr(r)}><span>${esc(r.name)}</span><b>${fmt(r.total)}</b></li>`).join("")}</ol>` : empty("ไม่มีข้อมูล")) + `</div>`).join("")}</div>`;
-    return sec("เทียบตัวชี้วัด", table) + sec("ผู้ใช้ Top 5", tops("topUsers", userAttr)) + sec("บริษัท Top 5", tops("topCompanies", compAttr));
+    return sec("เทียบตัวชี้วัด", table) + sec("ผู้ค้นหา (IP) Top 5", tops("topUsers", userAttr)) + sec("บริษัท Top 5", tops("topCompanies", compAttr));
 }
 
 /* ---------- อันดับเต็ม (ดูทั้งหมด) ---------- */
 async function viewRank() {
     const per = miPeriod(), users = MI.rank === "users", st = users ? MI.urank : MI.crank;
     const r = await api("GET", `/api/analytics/rank/${MI.rank}?${qs({ ...per, ...st, pageSize: 50 })}`);
-    const title = `${users ? "อันดับผู้ใช้" : "อันดับบริษัท"} · ${MI.mode === "single" ? monthLong(MI.month) : "ทั้งหมด"}`;
+    const title = `${users ? "อันดับผู้ค้นหา (IP)" : "อันดับบริษัท"} · ${MI.mode === "single" ? monthLong(MI.month) : "ทั้งหมด"}`;
     const sorts = users ? [["total", "ค้นหามากสุด"], ["companies", "บริษัทมากสุด"], ["failed", "Error มากสุด"], ["last", "ใช้งานล่าสุด"]]
         : [["total", "ค้นหามากสุด"], ["users", "ผู้ค้นหามากสุด"], ["last", "ค้นหาล่าสุด"]];
-    const tools = `<div class="an-tools"><input id="miRQ" placeholder="${users ? "ค้นหาผู้ใช้" : "ชื่อบริษัท / JID"}" value="${esc(st.search)}">`
+    const tools = `<div class="an-tools"><input id="miRQ" placeholder="${users ? "ค้นหา IP" : "ชื่อบริษัท / JID"}" value="${esc(st.search)}">`
         + `<select id="miRSort">${selectOpts(sorts, st.sort)}</select><button type="button" class="st-btn" id="miRCsv">Export CSV</button></div>`;
     let body;
     if (!r.rows.length) body = empty("ไม่มีข้อมูล");
-    else if (users) body = `<div class="tblw"><table><thead><tr><th class="num">#</th><th>ผู้ใช้</th><th>อีเมล</th><th class="num">ค้นหา</th><th class="num">บริษัท</th><th class="num">สำเร็จ</th><th class="num">ไม่พบผล</th><th class="num">Error</th><th>ใช้งานล่าสุด</th></tr></thead><tbody>`
+    else if (users) body = `<div class="tblw"><table><thead><tr><th class="num">#</th><th>ผู้ค้นหา (IP)</th><th>อีเมล</th><th class="num">ค้นหา</th><th class="num">บริษัท</th><th class="num">สำเร็จ</th><th class="num">ไม่พบผล</th><th class="num">Error</th><th>ใช้งานล่าสุด</th></tr></thead><tbody>`
         + r.rows.map(x => `<tr class="an-click" ${userAttr(x)}><td class="num">${x.rank}</td><td><b>${esc(x.name)}</b></td><td>${esc(x.email || "-")}</td><td class="num">${fmt(x.total)}</td><td class="num">${fmt(x.companies)}</td>`
             + `<td class="num ok">${fmt(x.success)}</td><td class="num">${fmt(x.noResult)}</td><td class="num bad">${fmt(x.failed)}</td><td>${when(x.lastActive)}</td></tr>`).join("") + `</tbody></table></div>`;
     else body = `<div class="tblw"><table><thead><tr><th class="num">#</th><th>บริษัท</th><th>JID</th><th class="num">ค้นหา</th><th class="num">ผู้ค้นหา (IP)</th><th>ค้นหาครั้งแรก</th><th>ค้นหาล่าสุด</th></tr></thead><tbody>`

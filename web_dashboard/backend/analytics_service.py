@@ -489,7 +489,7 @@ def export_users(frm=None, to=None):
             break
         page += 1
     return f"user-activity_{f}_{t}.csv", to_csv(
-        ["User", "Identity", "Email", "Total searches", "Success", "No results", "Errors", "Denied", "Autocomplete",
+        ["Searcher (IP)", "Identity", "Email", "Total searches", "Success", "No results", "Errors", "Denied", "Autocomplete",
          "Active days", "Last search (UTC)", "Last active (UTC)"], out)
 
 
@@ -816,7 +816,7 @@ def export_rank(kind, frm=None, to=None):
                 break
             page += 1
         r = _resolve(frm, to)
-        return f"user-ranking_{r[0]}_{r[1]}.csv", to_csv(["Rank", "User", "Email", "Total searches", "Unique companies", "Success",
+        return f"user-ranking_{r[0]}_{r[1]}.csv", to_csv(["Rank", "Searcher (IP)", "Email", "Total searches", "Unique companies", "Success",
                                                            "No results", "Errors", "Denied", "Last active (UTC)"], rows)
     rows, page = [], 1
     while True:

@@ -2,7 +2,7 @@
    analytics.js - หน้า User Analytics (analytics.html) · admin เท่านั้น
      รายเดือน : สรุปประจำเดือน (analytics-monthly.js) เดือนเดียว / เทียบเดือน / ทั้งหมด + อันดับเต็ม + หน้าบริษัท
      รายวัน   : ยอดค้นหา / ผู้ใช้ / สำเร็จ / Error / ถูกปฏิเสธ + กราฟรายวัน (แยกสถานะ) / รายเดือน / หมวด / อันดับ
-     ผู้ใช้    : ตาราง ค้นหา / เรียง / แบ่งหน้า / Export CSV -> คลิก = รายละเอียดผู้ใช้ (สถิติ + คำค้น + ประวัติ raw)
+     ผู้ค้นหา  : ตาราง IP (log ไม่มีตัวตนผู้ใช้ -> นับตาม IP) ค้นหา / เรียง / แบ่งหน้า / Export CSV -> คลิก = รายละเอียดผู้ใช้ (สถิติ + คำค้น + ประวัติ raw)
      ตั้งค่า   : ไฟล์ log (เลือกจาก path) · ซิงก์ทุกกี่นาที · เก็บ raw กี่วัน · เปิด / ปิด
    ข้อมูลทั้งหมดอ่านจากสถิติที่ central-puller สรุปไว้ (ไม่คำนวณจาก log ตอนเปิดหน้า)
    ===================================================================== */
@@ -107,7 +107,7 @@ const STATUS_HEAD = `<th class="num">ค้นหา</th><th class="num">สำ�
 const statusCells = c => `<td class="num">${fmt(c.total)}</td><td class="num ok">${fmt(c.success)}</td><td class="num">${fmt(c.noResult)}</td><td class="num bad">${fmt(c.failed)}</td><td class="num wr">${fmt(c.denied)}</td>`;
 function kwTable(rows, users) {
     if (!rows.length) return empty("ยังไม่มีคำค้นในช่วงนี้");
-    return `<div class="tblw"><table><thead><tr><th>คำค้น</th><th>หมวด</th>${STATUS_HEAD}${users ? `<th class="num">ผู้ใช้</th>` : ""}</tr></thead><tbody>`
+    return `<div class="tblw"><table><thead><tr><th>คำค้น</th><th>หมวด</th>${STATUS_HEAD}${users ? `<th class="num">ผู้ค้นหา (IP)</th>` : ""}</tr></thead><tbody>`
         + rows.map(k => `<tr><td class="kw">${esc(k.keyword)}</td><td>${esc(k.label)}</td>${statusCells(k)}${users ? `<td class="num">${fmt(k.uniqueUsers)}</td>` : ""}</tr>`).join("") + `</tbody></table></div>`;
 }
 function pager(page, size, total, attr) {
@@ -179,7 +179,7 @@ async function viewOverview() {
     const t = d.totals;
     return kpis([
         { label: "การค้นหาทั้งหมด", value: fmt(t.total), sub: "ค้นหารวมหลายหมวดพร้อมกัน = 1 ครั้ง" },
-        { label: "ผู้ใช้ (ประมาณการจาก IP)", value: fmt(t.activeUsers), sub: `เฉลี่ย ${fmt(t.avgPerUser)} ครั้ง/คน` },
+        { label: "ผู้ค้นหา (IP)", value: fmt(t.activeUsers), sub: `เฉลี่ย ${fmt(t.avgPerUser)} ครั้ง/คน` },
         { label: "สำเร็จ", value: fmt(t.success), sub: `อัตราสำเร็จ ${pct(t.successRate)}`, tone: "ok" },
         { label: "Error", value: fmt(t.failed), tone: t.failed ? "bad" : "" },
         { label: "ถูกปฏิเสธ", value: fmt(t.denied), sub: "เช่น โควตาหมด / ไม่มีสิทธิ์", tone: t.denied ? "wr" : "" },
@@ -188,7 +188,7 @@ async function viewOverview() {
         + sec("การค้นหารายวัน", statusColumns(statusRows(d.daily, r => ddmm(r.day))))
         + `<div class="an-two">${sec("รายเดือน (12 เดือนล่าสุด)", monthLine(d.monthly.map(m => ({ label: monthName(m.month), value: m.total })), 560))}`
         + sec("การเรียก API แยกหมวด", hbars(d.byCategory.map(c => ({ label: c.label, value: c.total, sub: `สำเร็จ ${pct(c.successRate)}` })))) + `</div>`
-        + `<div class="an-two">${sec("ผู้ใช้ที่ค้นหามากที่สุด", hbars(d.topUsers.map(u => ({ key: u.userKey, label: u.name, value: u.total, sub: `${u.activeDays} วัน` })), true))}`
+        + `<div class="an-two">${sec("ผู้ค้นหา (IP) ที่ค้นหามากที่สุด", hbars(d.topUsers.map(u => ({ key: u.userKey, label: u.name, value: u.total, sub: `${u.activeDays} วัน` })), true))}`
         + sec("คำค้นยอดนิยม", hbars(d.topKeywords.slice(0, 10).map(k => ({ label: k.keyword, value: k.total, sub: k.label })))) + `</div>`
         + sec("คำค้นยอดนิยม (ตาราง)", kwTable(d.topKeywords, true));
 }
@@ -196,13 +196,13 @@ async function viewOverview() {
 async function viewUsers() {
     const u = A.users;
     const d = await api("GET", `/api/analytics/users?${qs({ from: A.from, to: A.to, search: u.search, sort: u.sort, page: u.page, pageSize: 50 })}`);
-    const tools = `<div class="an-tools"><input id="anUserQ" placeholder="ค้นหา IP / ผู้ใช้" value="${esc(u.search)}">`
+    const tools = `<div class="an-tools"><input id="anUserQ" placeholder="ค้นหา IP" value="${esc(u.search)}">`
         + `<select id="anUserSort">${[["total", "ค้นหามากสุด"], ["active", "ใช้งานหลายวันสุด"], ["last", "ใช้งานล่าสุด"], ["failed", "Error มากสุด"]].map(([v, l]) => `<option value="${v}"${v === u.sort ? " selected" : ""}>${l}</option>`).join("")}</select>`
         + `<button type="button" class="st-btn" id="anUserCsv">Export CSV</button></div>`;
-    const body = !d.rows.length ? empty("ไม่มีผู้ใช้ในช่วงนี้") : `<div class="tblw"><table><thead><tr><th>ผู้ใช้</th>${STATUS_HEAD}<th class="num">วันที่ใช้งาน</th><th>ค้นหาล่าสุด</th><th>ใช้งานล่าสุด</th></tr></thead><tbody>`
+    const body = !d.rows.length ? empty("ไม่มีผู้ค้นหาในช่วงนี้") : `<div class="tblw"><table><thead><tr><th>ผู้ค้นหา (IP)</th>${STATUS_HEAD}<th class="num">วันที่ใช้งาน</th><th>ค้นหาล่าสุด</th><th>ใช้งานล่าสุด</th></tr></thead><tbody>`
         + d.rows.map(r => `<tr class="an-click" data-user="${esc(r.userKey)}"><td><b>${esc(r.name)}</b>${r.identity === "ESTIMATED_IP" ? `<span class="an-tag">ประมาณการ</span>` : ""}</td>${statusCells(r)}<td class="num">${fmt(r.activeDays)}</td><td>${when(r.lastSearch)}</td><td>${when(r.lastActive)}</td></tr>`).join("")
         + `</tbody></table></div>` + pager(d.page, d.pageSize, d.totalRows, "upage");
-    return sec("ผู้ใช้", tools + body);
+    return sec("ผู้ค้นหา (IP)", tools + body);
 }
 
 async function viewUser() {
