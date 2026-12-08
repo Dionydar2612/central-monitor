@@ -827,7 +827,7 @@ def export_rank(kind, frm=None, to=None):
             break
         page += 1
     r = _resolve(frm, to)
-    return f"company-ranking_{r[0]}_{r[1]}.csv", to_csv(["Rank", "Company", "JID", "Total searches", "Unique users", "Success", "Errors",
+    return f"company-ranking_{r[0]}_{r[1]}.csv", to_csv(["Rank", "Company", "JID", "Total searches", "Searchers (IP)", "Success", "Errors",
                                                           "Denied", "First searched (UTC)", "Last searched (UTC)"], rows)
 
 
@@ -901,4 +901,4 @@ def export_summary(month):
             ["สรุป", "", "บริษัท (ไม่ซ้ำ)", "", k["uniqueCompanies"], ""]]
     rows += [["ผู้ใช้", i + 1, u["name"], u["email"] or "", u["total"], u["companies"]] for i, u in enumerate(d["topUsers"])]
     rows += [["บริษัท", i + 1, c["name"], c["jid"], c["total"], c["uniqueUsers"]] for i, c in enumerate(d["topCompanies"])]
-    return f"search-summary_{month}.csv", to_csv(["Section", "Rank", "Name", "Email / JID", "Searches", "Companies / Users"], rows)
+    return f"search-summary_{month}.csv", to_csv(["Section", "Rank", "Name", "Email / JID", "Searches", "Companies / Searchers (IP)"], rows)

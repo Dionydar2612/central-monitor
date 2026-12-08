@@ -92,7 +92,7 @@ function mainKpis(k, prev) {
 function topTwo(users, companies) {
     const more = kind => `<button type="button" class="st-btn sm" data-rank="${kind}">ดูทั้งหมด</button>`;
     return `<div class="an-two">${sec("ผู้ใช้ Top 10", hbars2(users.map(u => ({ label: u.name, value: u.total, sub: `${fmt(u.companies)} บริษัท`, attr: userAttr(u) }))), more("users"))}`
-        + sec("บริษัท Top 10", hbars2(companies.map(c => ({ label: c.name, value: c.total, sub: `${fmt(c.uniqueUsers)} ผู้ใช้`, attr: compAttr(c) }))), more("companies")) + `</div>`;
+        + sec("บริษัท Top 10", hbars2(companies.map(c => ({ label: c.name, value: c.total, sub: `${fmt(c.uniqueUsers)} ผู้ค้นหา`, attr: compAttr(c) }))), more("companies")) + `</div>`;
 }
 function miBar(p) {
     const modes = [["single", "เดือนเดียว"], ["compare", "เทียบเดือน"], ["all", "ทั้งหมด"]];
@@ -168,7 +168,7 @@ async function viewRank() {
     const r = await api("GET", `/api/analytics/rank/${MI.rank}?${qs({ ...per, ...st, pageSize: 50 })}`);
     const title = `${users ? "อันดับผู้ใช้" : "อันดับบริษัท"} · ${MI.mode === "single" ? monthLong(MI.month) : "ทั้งหมด"}`;
     const sorts = users ? [["total", "ค้นหามากสุด"], ["companies", "บริษัทมากสุด"], ["failed", "Error มากสุด"], ["last", "ใช้งานล่าสุด"]]
-        : [["total", "ค้นหามากสุด"], ["users", "ผู้ใช้มากสุด"], ["last", "ค้นหาล่าสุด"]];
+        : [["total", "ค้นหามากสุด"], ["users", "ผู้ค้นหามากสุด"], ["last", "ค้นหาล่าสุด"]];
     const tools = `<div class="an-tools"><input id="miRQ" placeholder="${users ? "ค้นหาผู้ใช้" : "ชื่อบริษัท / JID"}" value="${esc(st.search)}">`
         + `<select id="miRSort">${selectOpts(sorts, st.sort)}</select><button type="button" class="st-btn" id="miRCsv">Export CSV</button></div>`;
     let body;
@@ -176,7 +176,7 @@ async function viewRank() {
     else if (users) body = `<div class="tblw"><table><thead><tr><th class="num">#</th><th>ผู้ใช้</th><th>อีเมล</th><th class="num">ค้นหา</th><th class="num">บริษัท</th><th class="num">สำเร็จ</th><th class="num">ไม่พบผล</th><th class="num">Error</th><th>ใช้งานล่าสุด</th></tr></thead><tbody>`
         + r.rows.map(x => `<tr class="an-click" ${userAttr(x)}><td class="num">${x.rank}</td><td><b>${esc(x.name)}</b></td><td>${esc(x.email || "-")}</td><td class="num">${fmt(x.total)}</td><td class="num">${fmt(x.companies)}</td>`
             + `<td class="num ok">${fmt(x.success)}</td><td class="num">${fmt(x.noResult)}</td><td class="num bad">${fmt(x.failed)}</td><td>${when(x.lastActive)}</td></tr>`).join("") + `</tbody></table></div>`;
-    else body = `<div class="tblw"><table><thead><tr><th class="num">#</th><th>บริษัท</th><th>JID</th><th class="num">ค้นหา</th><th class="num">ผู้ใช้</th><th>ค้นหาครั้งแรก</th><th>ค้นหาล่าสุด</th></tr></thead><tbody>`
+    else body = `<div class="tblw"><table><thead><tr><th class="num">#</th><th>บริษัท</th><th>JID</th><th class="num">ค้นหา</th><th class="num">ผู้ค้นหา (IP)</th><th>ค้นหาครั้งแรก</th><th>ค้นหาล่าสุด</th></tr></thead><tbody>`
         + r.rows.map(x => `<tr class="an-click" ${compAttr(x)}><td class="num">${x.rank}</td><td><b>${esc(x.name)}</b></td><td class="mono">${esc(x.jid)}</td><td class="num">${fmt(x.total)}</td><td class="num">${fmt(x.uniqueUsers)}</td>`
             + `<td>${when(x.firstSearched)}</td><td>${when(x.lastSearched)}</td></tr>`).join("") + `</tbody></table></div>`;
     return `<button type="button" class="st-btn sm an-back" id="miRBack">‹ กลับ</button>` + sec(title, tools + body + pager(r.page, r.pageSize, r.totalRows, "mirpage"));
@@ -192,13 +192,13 @@ async function viewCompany() {
         + `<small>${esc(rng)}${d.names.length > 1 ? ` · ชื่อที่ใช้ค้น: ${d.names.map(esc).join(", ")}` : ""}</small></div>`
         + kpis([
             { label: "การค้นหา", value: fmt(t.total) },
-            { label: "ผู้ใช้ (ไม่ซ้ำ)", value: fmt(t.uniqueUsers) },
+            { label: "ผู้ค้นหา (IP)", value: fmt(t.uniqueUsers) },
                         { label: "ค้นหาล่าสุด", value: dmy((t.lastSearched || "").slice(0, 10)) },
         ])
         + `<div class="an-two">${sec("รายเดือน", lines(d.monthly.map(x => monthName(x.month)), [
             { name: "การค้นหา", color: "var(--c1)", values: d.monthly.map(x => x.total) },
-            { name: "ผู้ใช้", color: "var(--c2)", values: d.monthly.map(x => x.uniqueUsers) }], { w: 560 }))}`
-        + sec("ผู้ใช้ที่ค้นหา", hbars2(d.users.slice(0, 10).map(u => ({ label: u.name, value: u.total, sub: when(u.lastSearched), attr: userAttr(u) })))) + `</div>`;
+            { name: "ผู้ค้นหา (IP)", color: "var(--c2)", values: d.monthly.map(x => x.uniqueUsers) }], { w: 560 }))}`
+        + sec("ผู้ค้นหาบริษัทนี้", hbars2(d.users.slice(0, 10).map(u => ({ label: u.name, value: u.total, sub: when(u.lastSearched), attr: userAttr(u) })))) + `</div>`;
 }
 
 /* ---------- เหตุการณ์ (เรียกจาก bind() ใน analytics.js) ---------- */
