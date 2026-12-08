@@ -475,7 +475,7 @@ curl -fsSL https://raw.githubusercontent.com/Dionydar2612/central-monitor/main/s
 
 **สำรองข้อมูล** — ที่ต้องเก็บจริง ๆ คือ `docker/.env`, `keys/`, `config/` และ `data/state/checkpoints.json` (ตำแหน่งที่อ่าน log ถึงแล้ว) ส่วน log ใน OpenSearch เป็นข้อมูลชั่วคราวตามนโยบาย retention
 
-**ปรับ retention ของ buffer** — แก้ `storage.buffer_retention` (และความถี่ `storage.cleanup_interval`) ใน `config/puller.yaml` ที่เดียว `buffer-cleaner` อ่านค่าจากไฟล์นี้เองทุกรอบ ไม่ต้อง restart และไม่ต้องแก้ docker-compose (ค่าเริ่มต้น 2 ชั่วโมง)
+**ปรับ retention ของ buffer** — แก้ `storage.buffer_retention` (และความถี่ `storage.cleanup_interval`) ใน `config/puller.yaml` ที่เดียว `central-puller` (ตัวลบ buffer ในตัว) อ่านค่าจากไฟล์นี้เองทุกรอบ ไม่ต้อง restart และไม่ต้องแก้ docker-compose (ค่าเริ่มต้น 2 ชั่วโมง)
 
 **ปรับอายุประวัติสถานะเครื่อง** — แก้ `storage.system_history_retention` (เริ่มต้น 7d) ใน `puller.yaml` puller จะลบประวัติใน `data/state/system/history/` ที่เก่ากว่านั้นเองทุกรอบ
 

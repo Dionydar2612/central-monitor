@@ -1534,8 +1534,12 @@ def ui_links():
 
 @app.get("/api/agent-info")
 def agent_info():
-    """cm-agent: central พร้อมไหม (token / ใบรับรอง / ไฟล์ Fluent Bit + windows_exporter ใน data/agent-bin) + ค่าปริยาย"""
-    return jsonify(targets_service.agent_info())
+    """cm-agent: central พร้อมไหม (token / ใบรับรอง / ไฟล์ Fluent Bit + windows_exporter ใน data/agent-bin) + ค่าปริยาย
+    gateway = central-agent-gw เปิดอยู่ไหม (profile agent-push · cm-update เปิดให้เองเมื่อมีเครื่องโหมด push)"""
+    info = dict(targets_service.agent_info())
+    profiles = {p.strip() for p in os.environ.get("COMPOSE_PROFILES", "").split(",")}
+    info["gateway"] = "agent-push" in profiles or os.environ.get("CENTRAL_AGENT_GW", "").strip() == "1"
+    return jsonify(info)
 
 
 @app.get("/api/targets/<name>/agent-package.zip")

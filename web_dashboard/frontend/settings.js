@@ -551,7 +551,8 @@ async function agentReady() {
     }
     const fb = b.fluent_bit ? `✓ ${b.fluent_bit.file}` : "✗ ไม่มี (เครื่อง Windows จะดาวน์โหลดเองจากอินเทอร์เน็ต)";
     const we = b.windows_exporter ? `✓ ${b.windows_exporter.file}` : "✗ ไม่มี (เครื่อง Windows จะดาวน์โหลดเองจากอินเทอร์เน็ต)";
-    box.innerHTML = `central: token ${i.token ? "✓" : "✗ (รัน cm-update)"} · ใบรับรอง ${i.ca ? "✓" : "✗ (รัน cm-update)"}<br>`
+    box.innerHTML = `central: token ${i.token ? "✓" : "✗ (รัน cm-update)"} · ใบรับรอง ${i.ca ? "✓" : "✗ (รัน cm-update)"}`
+        + ` · ตัวรับ (central-agent-gw) ${i.gateway ? "✓" : "✗ ยังไม่เปิด (บันทึกเครื่องนี้ก่อน แล้วรัน cm-update)"}<br>`
         + `โปรแกรมใน <code>data/agent-bin</code>: Fluent Bit ${esc(fb)} · windows_exporter ${esc(we)}`;
 }
 function esc(v) { return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;"); }

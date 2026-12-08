@@ -30,7 +30,7 @@
   │                                                                                      │
   │  ③ OpenSearch เก็บ log + ISM policy ลบ index ตาม OPENSEARCH_LOG_RETENTION (7d)                         │
   │                                                                                      │
-  │  ④ buffer-cleaner (cleanup-buffer.py --loop) ลบไฟล์ใน data/buffer ที่เกิน           │
+  │  ④ central-puller (cleanup-buffer.py run_loop) ลบไฟล์ใน data/buffer ที่เกิน           │
   │     storage.buffer_retention ใน puller.yaml                                          │
   └──────────────────────────────────────────────────────────────────────────────────────┘
                                 │                         │
@@ -106,7 +106,7 @@ central-monitor/
 │   ├── docker-compose.yml       #   รัน docker compose จากโฟลเดอร์นี้
 │   ├── .env.example             #   (.env จริงอยู่ที่นี่ สร้างด้วย scripts/init-env.sh)
 │   ├── dockerfiles/
-│   │   ├── puller.Dockerfile    #   image ของ central-puller และ buffer-cleaner (python + ssh)
+│   │   ├── puller.Dockerfile    #   image ของ central-puller (python + ssh) รวมตัวลบ buffer
 │   │   └── web.Dockerfile       #   image ของ central-api (flask + gunicorn)
 │   └── systemd/                 #   unit ทางเลือก (รัน puller แบบ native / timer ลบ buffer)
 │

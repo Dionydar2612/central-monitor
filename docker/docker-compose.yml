@@ -9,10 +9,11 @@
 #
 #   [1] start_push_log  = ดึง log จากเครื่องอื่น -> OpenSearch
 #         central-puller   ดึง log + สถานะเครื่องผ่าน SSH -> data/buffer, data/state
+#                          + ลบไฟล์ใน data/buffer ที่ครบอายุ (เดิมเป็น container buffer-cleaner แยก)
 #         buffer-init      (ครั้งเดียว) เตรียมสิทธิ์โฟลเดอร์ให้ otel เขียนได้
 #         otel             อ่าน data/buffer -> ส่งเข้า OpenSearch
 #         opensearch       ที่เก็บ log
-#         buffer-cleaner   ลบไฟล์ใน data/buffer ที่ครบอายุ (retention อยู่ใน config/puller.yaml)
+#         central-agent-gw รับข้อมูลจาก cm-agent โหมด push (profile agent-push เปิดเองเมื่อมีเครื่องแบบนี้)
 #
 #   [2] web_dashboard   = หน้าเว็บ
 #         central-api      Flask API + หน้าเว็บ (พอร์ต 127.0.0.1:8090)
@@ -26,7 +27,8 @@
 #   COMPOSE_PROFILES=bundled-prometheus            ใช้ Prometheus ที่มากับ stack (ค่าเริ่มต้น)
 #   COMPOSE_PROFILES=                              ใช้ Prometheus ที่มีอยู่แล้วบน server
 #   COMPOSE_PROFILES=bundled-prometheus,cadvisor   เพิ่ม cAdvisor (ใช้สิทธิ์ privileged)
-#   COMPOSE_PROFILES=bundled-prometheus,deploy-manager   เพิ่ม Intellex Deploy Manager (พอร์ต 8091)
+#   COMPOSE_PROFILES=bundled-prometheus,deploy-manager   เพิ่ม Intellex Deploy Manager (พอร์ต 8091 container เดียว)
+#   ,agent-push = central-agent-gw (install.sh / cm-update ใส่ / เอาออกให้เองตามเครื่อง cm-agent โหมด push)
 #
 # path ในไฟล์นี้ใช้ ".." เพราะไฟล์อยู่ใน docker/ แต่ข้อมูลอยู่ที่โฟลเดอร์ราก
 #   ../config  ../data  ../keys  ../start_push_log  ../metrics
@@ -62,7 +64,7 @@ services:
       args:
         HOST_UID: ${HOST_UID:-1000}
         HOST_GID: ${HOST_GID:-1000}
-    image: central-monitor-puller:local     # buffer-cleaner ใช้ image นี้ร่วม (ไม่ build ซ้ำพร้อมกัน)
+    image: central-monitor-puller:local
     container_name: central-puller
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}"   # ไม่รันเป็น root -> ไฟล์ใน data/ config/ เป็นของ user บน host
     hostname: central-puller
@@ -193,7 +195,7 @@ services:
   # ---------------------------------------------------------------
   # Intellex Deploy Manager (profile deploy-manager) : build / compose up-down / config / log ของเครื่องปลายทาง
   #   ผ่าน SSH · มี login / user / role / audit ของตัวเอง (แยกจาก Central Monitor)
-  #   เปิดที่ http://<central>:8091 (การ์ดในหน้า Settings) · frontend (nginx) ส่ง /api ไป deploy-backend ใน network นี้
+  #   เปิดที่ http://<central>:8091 (การ์ดในหน้า Settings) · container เดียว: หน้าเว็บ + API (/api) ใน NestJS ตัวเดียวกัน
   #   โค้ด: deploy-manager/  · ข้อมูล (SQLite + system-backups): volume central-monitor_deploy-data
   #   build ต้องดาวน์โหลด npm package -> build.network: host (ใช้ DNS ของเครื่อง)
   # ---------------------------------------------------------------
@@ -203,11 +205,13 @@ services:
       context: ../deploy-manager
       dockerfile: Dockerfile
       network: host
-    image: central-deploy-backend:local
-    container_name: central-deploy-backend
+    image: central-deploy-manager:local
+    container_name: central-deploy-manager
     hostname: deploy-backend
     networks:
       - central-net
+    ports:
+      - "${DEPLOY_MANAGER_BIND:-${CENTRAL_WEB_BIND:-127.0.0.1}}:${DEPLOY_MANAGER_PORT:-8091}:3000"
     environment:
       DATABASE_URL: file:/data/dev.db
       PORT: "3000"
@@ -234,26 +238,6 @@ services:
     restart: unless-stopped
     logging: *default-logging
 
-  deploy-frontend:
-    profiles: ["deploy-manager"]
-    build:
-      context: ../deploy-manager/frontend
-      dockerfile: Dockerfile
-      network: host
-      args:
-        VITE_API_BASE_URL: /api
-    image: central-deploy-frontend:local
-    container_name: central-deploy-frontend
-    depends_on:
-      - deploy-backend
-    networks:
-      - central-net
-    ports:
-      - "${DEPLOY_MANAGER_BIND:-${CENTRAL_WEB_BIND:-127.0.0.1}}:${DEPLOY_MANAGER_PORT:-8091}:80"
-    restart: unless-stopped
-    logging: *default-logging
-
-
   # ---------------------------------------------------------------
   # central-agent-gw : รับข้อมูลจาก cm-agent บนเครื่อง Windows (Fluent Bit + windows_exporter)
   #   HTTPS :4318 (ใบรับรอง keys/agent-tls) + token CENTRAL_AGENT_TOKEN ใน .env
@@ -263,6 +247,8 @@ services:
   # ไม่มีเครื่อง cm-agent ก็ปล่อยไว้ได้ หรือปิดพอร์ตด้วย CENTRAL_AGENT_BIND=127.0.0.1
   # ---------------------------------------------------------------
   central-agent-gw:
+    # เปิดเฉพาะเมื่อมีเครื่อง cm-agent โหมด push (install.sh / cm-update เพิ่ม agent-push ใน COMPOSE_PROFILES ให้เอง)
+    profiles: ["agent-push"]
     image: otel/opentelemetry-collector-contrib:0.160.0
     container_name: central-agent-gw
     hostname: agent-gw
@@ -282,34 +268,6 @@ services:
       - agent-tls:/run/agent-tls:ro
     env_file:
       - .env          # CENTRAL_AGENT_TOKEN, OPENSEARCH_ADMIN_PASSWORD
-    environment:
-      TZ: Asia/Bangkok
-    restart: unless-stopped
-    logging: *default-logging
-
-
-  # ---------------------------------------------------------------
-  # buffer-cleaner : ลบไฟล์ใน data/buffer ที่เก่ากว่า storage.buffer_retention
-  # ใช้ image เดียวกับ puller (มี python + yaml) รัน cleanup-buffer.py แบบวนต่อเนื่อง
-  # ไม่ build เอง: เดิม build Dockerfile เดียวกันพร้อม central-puller แล้ว Docker บางรุ่น (containerd
-  # image store) ชนกันตอน export -> "parent snapshot ... does not exist" ตอนนี้ใช้ image ที่ puller build แล้ว
-  # ค่า retention และความถี่ (storage.cleanup_interval) อ่านจาก config/puller.yaml
-  # ที่เดียว -> แก้ค่าแล้วมีผลรอบถัดไป ไม่ต้อง restart และไม่มีตัวเลขซ้ำในไฟล์นี้
-  # ---------------------------------------------------------------
-  buffer-cleaner:
-    image: central-monitor-puller:local
-    pull_policy: never
-    depends_on:
-      - central-puller
-    container_name: central-buffer-cleaner
-    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"   # ไม่รันเป็น root -> ไฟล์ใน data/ config/ เป็นของ user บน host
-    command:
-      - python3
-      - /app/cleanup/cleanup-buffer.py
-      - --loop
-    volumes:
-      - ../data/buffer:/data/buffer
-      - ../config:/app/config:ro
     environment:
       TZ: Asia/Bangkok
     restart: unless-stopped

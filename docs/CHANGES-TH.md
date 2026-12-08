@@ -1,3 +1,12 @@
+# ปรับปรุง (8 ธ.ค. 2026): container น้อยลง 3 ตัว (11 -> 8)
+- buffer-cleaner รวมเข้า central-puller (thread ลบไฟล์ใน data/buffer ทำงานเหมือนเดิม ปิดได้ด้วย CENTRAL_BUFFER_CLEANER=0)
+- Deploy Manager เหลือ container เดียว `central-deploy-manager` (NestJS เสิร์ฟหน้าเว็บเอง ไม่มี nginx แยก) พอร์ต 8091 เดิม
+- central-agent-gw รันเฉพาะเมื่อมีเครื่อง cm-agent โหมด push (cm-update ใส่ / เอาออก profile agent-push ให้เอง · บังคับเปิด: CENTRAL_AGENT_GW=1)
+  Settings > เครื่อง cm-agent บอกสถานะ "ตัวรับ (central-agent-gw)" · เพิ่มเครื่องโหมด push ครั้งแรก -> บันทึกแล้วรัน cm-update
+- cm-update ลบ container เก่า (central-buffer-cleaner / central-deploy-frontend / central-deploy-backend) ให้เอง
+
+---
+
 # เพิ่มเติม (3 ธ.ค. 2026): Deploy Manager ใช้ร่วมกับ Central Monitor
 - Hosts ซิงก์จาก Central อัตโนมัติ (แทนปุ่มนำเข้า) · ชื่อ / IP / port / user ตาม Central · ป้าย Central / ไม่พบใน Central
 - ปุ่ม "ตรวจเครื่อง": SSH / docker / compose ที่รันอยู่ (กดใช้ไฟล์ได้) / log ของ Central ที่ยังไม่เป็น Log Folders

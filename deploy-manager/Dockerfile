@@ -18,6 +18,15 @@ RUN npx prisma generate
 RUN pnpm run build
 RUN pnpm prune --prod
 
+# --- หน้าเว็บ (React/Vite) -> /app/public ให้ backend เสิร์ฟเองที่พอร์ตเดียวกัน (ไม่ต้องมี nginx แยก) ---
+FROM node:20-bookworm-slim AS web
+WORKDIR /web
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+ENV VITE_API_BASE_URL=/api
+RUN npm run build
+
 # --- runtime stage -----------------------------------------------------------
 FROM node:20-bookworm-slim AS runtime
 WORKDIR /app
@@ -29,6 +38,7 @@ COPY --from=builder /app/generated ./generated
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
 COPY --from=builder /app/package.json ./package.json
+COPY --from=web /web/dist ./public
 COPY docker-entrypoint.sh ./
 RUN chmod +x docker-entrypoint.sh
 

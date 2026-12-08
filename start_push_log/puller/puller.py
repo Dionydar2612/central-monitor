@@ -37,6 +37,7 @@ puller.py - จุดเริ่มต้นของ central-puller (ระบ
     puller.yaml --> prometheus_targets --> data/prometheus/web-nodes.json --> Prometheus
 """
 
+import os
 import signal
 import sys
 
@@ -61,6 +62,25 @@ def _shutdown(signum, frame):
         sys.exit(0)
 
 
+def start_buffer_cleaner():
+    """ลบไฟล์ log พักใน data/buffer ที่เก่ากว่า storage.buffer_retention (cleanup/cleanup-buffer.py)
+    ปิดได้ด้วย CENTRAL_BUFFER_CLEANER=0 (เช่น ใช้ systemd timer แทน)"""
+    if os.environ.get("CENTRAL_BUFFER_CLEANER", "1").strip() == "0":
+        return
+    import importlib.util
+    import threading
+    path = os.environ.get("CENTRAL_BUFFER_CLEANER_SCRIPT", "/app/cleanup/cleanup-buffer.py")
+    try:
+        spec = importlib.util.spec_from_file_location("cleanup_buffer", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+    except Exception as e:      # ไม่มีไฟล์ / อ่านไม่ได้ -> ดึงข้อมูลต่อได้ แต่ buffer ไม่ถูกลบ
+        print(f"[CLEANUP ERROR] {e}")
+        return
+    threading.Thread(target=mod.run_loop, name="buffer-cleaner", daemon=True).start()
+    print("[CLEANUP] buffer cleaner started")
+
+
 def main():
     print("[START] central-puller")
     signal.signal(signal.SIGTERM, _shutdown)
@@ -74,6 +94,7 @@ def main():
     except Exception as e:      # เปิดพอร์ตไม่ได้ -> ปุ่ม Load INFO log ใช้ไม่ได้ แต่การดึงปกติยังทำงาน
         print(f"[ONDEMAND ERROR] {e}")
 
+    start_buffer_cleaner()      # ลบไฟล์ใน data/buffer ที่ครบอายุ thread แยก (เดิมเป็น container buffer-cleaner)
     start_web_checks()          # เช็คเว็บ/SSL (puller.yaml -> checks:) thread แยก
     start_ntp_monitor()         # ตรวจ NTP server (puller.yaml -> ntp.servers) thread แยก
     start_sensor_monitor()      # สถานะ sensor ต่อเครื่อง (CPU/Memory/Disk/Availability/Log pull) + System log

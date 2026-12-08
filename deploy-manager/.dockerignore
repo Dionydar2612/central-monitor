@@ -4,7 +4,9 @@ generated
 dev.db
 dev.db-*
 system-backups
-frontend
+frontend/node_modules
+frontend/dist
+frontend/.env*
 .git
 *.md
 .env

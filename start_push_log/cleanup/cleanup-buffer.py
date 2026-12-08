@@ -22,8 +22,8 @@ cleanup-buffer.py - ลบไฟล์ log พักใน data/buffer ที่
     ถ้ากังวลเรื่องนี้ ให้เพิ่ม buffer_retention
 
 วิธีรัน (เลือกอย่างใดอย่างหนึ่ง)
-    1) Docker (ปริยาย) : service "buffer-cleaner" ใน docker/docker-compose.yml
-                         รัน `cleanup-buffer.py --loop` ต่อเนื่อง ทุก storage.cleanup_interval
+    1) Docker (ปริยาย) : central-puller เรียก run_loop() เป็น thread แยก (puller.py start_buffer_cleaner)
+                         ทำงานต่อเนื่องทุก storage.cleanup_interval (เดิมเป็น container buffer-cleaner)
     2) systemd (ทางเลือก, ไม่ใช้ Docker) : docker/systemd/central-buffer-cleanup.timer
                          เรียกแบบรันครั้งเดียว (ไม่ใส่ --loop) ทุก 10 นาที
     ห้ามเปิดทั้ง 2 แบบพร้อมกัน
@@ -105,7 +105,11 @@ def main():
         cleanup_once()
         return 0
 
-    # --loop = ทำงานต่อเนื่อง (ใช้ใน container buffer-cleaner)
+    run_loop()
+
+
+def run_loop():
+    """ลบต่อเนื่องทุก storage.cleanup_interval (central-puller เรียกเป็น thread แยก / --loop)"""
     while True:
         try:
             cleanup_once()

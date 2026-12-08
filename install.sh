@@ -185,6 +185,38 @@ if ! grep -q '^DEPLOY_MANAGER_ENABLED=0' docker/.env; then
     echo "เปิด Deploy Manager (COMPOSE_PROFILES=deploy-manager) -> พอร์ต 8091"
   fi
 fi
+# central-agent-gw (profile agent-push): รันเฉพาะเมื่อมีเครื่อง cm-agent โหมด push ใน config/puller.yaml
+#   บังคับเปิดตลอด: CENTRAL_AGENT_GW=1 ใน docker/.env
+profile_set() {   # $1 = ชื่อ profile, $2 = on|off -> แก้ COMPOSE_PROFILES ใน docker/.env (คืน 0 = มีการเปลี่ยน)
+  local cur new
+  cur="$(grep -m1 '^COMPOSE_PROFILES=' docker/.env | cut -d= -f2- | tr -d ' "')"
+  if [ "$2" = on ] && printf '%s\n' "$cur" | tr ',' '\n' | grep -qx "$1"; then return 1; fi
+  new="$(printf '%s\n' "$cur" | tr ',' '\n' | grep -v -x -e "$1" -e '' | paste -sd, -)"
+  [ "$2" = on ] && new="${new:+$new,}$1"
+  [ "$new" = "$cur" ] && return 1
+  if grep -q '^COMPOSE_PROFILES=' docker/.env; then
+    sed -i "s|^COMPOSE_PROFILES=.*|COMPOSE_PROFILES=$new|" docker/.env
+  else
+    echo "COMPOSE_PROFILES=$new" >> docker/.env
+  fi
+}
+AGENT_PUSH="$(python3 - 2>/dev/null <<'PY'
+import re
+try:
+    import yaml
+    d = yaml.safe_load(open("config/puller.yaml")) or {}
+    ts = [t for t in d.get("targets") or [] if isinstance(t, dict) and t.get("type") == "agent"]
+    print(1 if any(str((t.get("agent") or {}).get("mode") or "push") != "pull" for t in ts) else 0)
+except ImportError:   # ไม่มี PyYAML บน host -> เจอ type: agent ถือว่าต้องเปิด
+    print(1 if re.search(r"^\s*(-\s*)?type:\s*agent\b", open("config/puller.yaml").read(), re.M) else 0)
+PY
+)"
+grep -q '^CENTRAL_AGENT_GW=1' docker/.env && AGENT_PUSH=1
+if [ "${AGENT_PUSH:-0}" = 1 ]; then
+  profile_set agent-push on && echo "มีเครื่อง cm-agent โหมด push -> เปิด central-agent-gw (COMPOSE_PROFILES += agent-push)"
+else
+  profile_set agent-push off && echo "ไม่มีเครื่อง cm-agent โหมด push -> ปิด central-agent-gw"
+fi
 if [ ! -f keys/agent-tls/cert.pem ] || [ ! -f keys/agent-tls/key.pem ]; then
   run_o bash scripts/make-cert.sh agent >/dev/null && echo "สร้างใบรับรอง keys/agent-tls/ (cm-agent ใช้ตรวจ central)"
 fi
@@ -199,12 +231,19 @@ fi
 # --- 6) สตาร์ท --------------------------------------------------------
 say "6/7 สตาร์ท container (ครั้งแรกใช้เวลา build/ดึง image หลายนาที)"
 WAS_RUNNING="$( cd docker && $DOCKER compose ps -q central-api 2>/dev/null || true )"
-( cd docker && $DOCKER compose up -d --build )
+# Deploy Manager รุ่นเก่า 2 container (รวมเป็น central-deploy-manager พอร์ต 8091 เดิม) -> ลบก่อนกันพอร์ตชน
+$DOCKER rm -f central-deploy-frontend central-deploy-backend >/dev/null 2>&1 || true
+# --remove-orphans: ลบ container ที่เลิกใช้แล้ว (buffer-cleaner รวมเข้า central-puller)
+( cd docker && $DOCKER compose up -d --build --remove-orphans )
+# central-agent-gw อยู่ใน profile agent-push: ปิด profile แล้ว container เดิมยังค้าง -> ลบ
+if [ "${AGENT_PUSH:-0}" != 1 ]; then $DOCKER rm -f central-agent-gw >/dev/null 2>&1 || true; fi
 if [ -n "$WAS_RUNNING" ]; then
   # central-api mount ไฟล์ .pub เดี่ยว ๆ - สร้างไฟล์ใหม่แล้ว container เก่ายังเห็นไฟล์เดิม ต้องสร้าง container ใหม่
   ( cd docker && $DOCKER compose up -d --force-recreate --no-deps central-api central-puller )
   # ใบรับรองของ cm-agent อาจเปลี่ยน -> คัดลอกใหม่แล้วเริ่ม gateway ใหม่
-  ( cd docker && $DOCKER compose up -d --force-recreate buffer-init central-agent-gw ) || true
+  if [ "${AGENT_PUSH:-0}" = 1 ]; then
+    ( cd docker && $DOCKER compose up -d --force-recreate buffer-init central-agent-gw ) || true
+  fi
   # prometheus.yml อาจเปลี่ยน (เช่น job ping ใหม่) -> Prometheus อ่าน config ใหม่เฉพาะตอนเริ่ม
   if [ -n "$( cd docker && $DOCKER compose ps -q prometheus 2>/dev/null || true )" ]; then
     ( cd docker && $DOCKER compose restart prometheus ) || true

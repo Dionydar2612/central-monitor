@@ -31,10 +31,11 @@
 
 | Service | หน้าที่ | การเข้าถึง |
 |---|---|---|
-| `central-puller` | ดึง log และข้อมูลระบบจากเครื่องปลายทางผ่าน SSH ตามรอบที่ตั้งไว้ | ภายใน Docker |
+| `central-puller` | ดึง log และข้อมูลระบบจากเครื่องปลายทางผ่าน SSH ตามรอบที่ตั้งไว้ + ลบไฟล์พักที่เก่ากว่าอายุที่ตั้งไว้ | ภายใน Docker |
 | `otel` | OpenTelemetry Collector อ่านไฟล์พักใน `data/buffer` แล้วส่งเข้า OpenSearch | ภายใน Docker |
 | `opensearch` | เก็บและค้นหา log | ภายใน Docker |
-| `buffer-cleaner` | ลบไฟล์พักที่เก่ากว่าอายุที่ตั้งไว้ | ภายใน Docker |
+| `central-agent-gw` | รับข้อมูลจาก cm-agent โหมด push (รันเฉพาะเมื่อมีเครื่องแบบนี้) | `:4318` |
+| `central-deploy-manager` | Intellex Deploy Manager (หน้าเว็บ + API ในตัวเดียว) | `127.0.0.1:8091` |
 | `central-api` | REST API + หน้าเว็บ dashboard (ต้อง login) | `127.0.0.1:8090` |
 | `prometheus`, `node-exporter` | เก็บ metrics (เฉพาะโหมด bundled) | ภายใน Docker |
 | `cadvisor` | metrics ของ container (ทางเลือก ปิดไว้เป็นค่าเริ่มต้น) | ภายใน Docker |

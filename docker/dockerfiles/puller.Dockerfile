@@ -3,7 +3,7 @@
 #
 # Used by TWO services in docker-compose.yml (same image, different command):
 #   central-puller : python3 /app/puller.py                       (SSH -> data/buffer)
-#   buffer-cleaner : python3 /app/cleanup/cleanup-buffer.py --loop (delete expired buffer files)
+#   central-puller also runs /app/cleanup/cleanup-buffer.py run_loop() in a thread (was buffer-cleaner)
 #
 # Build context = repo root (see docker-compose.yml)
 # ------------------------------------------------------------

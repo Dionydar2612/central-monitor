@@ -6,7 +6,7 @@
 | ส่วน | ค่า |
 |---|---|
 | โค้ด | `deploy-manager/` (NestJS + Prisma/SQLite · React/Vite) |
-| container | `central-deploy-backend` (พอร์ตภายใน 3000) · `central-deploy-frontend` (nginx) |
+| container | `central-deploy-manager` ตัวเดียว (หน้าเว็บ + API ที่ `/api`) |
 | URL | `http://<central>:8091/` · `/api/` ส่งต่อไป backend |
 | ข้อมูล | volume `central-monitor_deploy-data` (`/data/dev.db` + system-backups) |
 | login | บัญชีของ Deploy Manager เอง แยกจาก Central Monitor |
@@ -54,6 +54,6 @@
 
 - การ build ต้องดาวน์โหลดแพ็กเกจ npm (ต่างจากส่วนอื่นของ central) · compose ตั้ง `build.network: host` ไว้แล้ว
   ถ้าเครื่อง central ออกเน็ตไม่ได้ ให้ build image บนเครื่องที่ออกเน็ตได้ แล้ว `docker save` / `docker load`
-  ชื่อ image `central-deploy-backend:local` และ `central-deploy-frontend:local`
+  ชื่อ image `central-deploy-manager:local`
 - ตั้ง `DEPLOY_MANAGER_ENABLED=0` + เอา profile ออก -> `cm-update` จะไม่ build / ไม่รัน Deploy Manager และการ์ดใน Settings จะซ่อน
 - สำรองข้อมูล: backup volume `central-monitor_deploy-data`
