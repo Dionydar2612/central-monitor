@@ -18,6 +18,8 @@
 #     README.txt              บอกว่าอัปเดต image ตัวไหน / ไฟล์ไหน / ใช้ทำอะไร
 # "เปลี่ยน" = image ID ต่างจากที่ส่งออกครั้งก่อน (จำไว้ใน data/state/export-images.txt)
 # โฟลเดอร์ส่งออก: CM_EXPORT_DIR ใน docker/.env ปริยาย <โปรเจกต์>/dist · เก็บ CM_EXPORT_KEEP ชุดล่าสุด (ปริยาย 3)
+# สร้างเสร็จแล้วย้าย (mv) ไปที่ CM_EXPORT_MOVE_TO · ปริยายบน WSL = โฟลเดอร์ Downloads ของ Windows (เช่น /mnt/c/Users/<ชื่อ>/Downloads)
+#   ไม่ต้องการย้าย: CM_EXPORT_MOVE_TO=none · ที่ Downloads ไม่ลบชุดเก่าให้ (ลบเองเมื่อไม่ใช้)
 # =====================================================================
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
@@ -29,6 +31,12 @@ envval() { [ -f docker/.env ] && sed -n "s/^$1=//p" docker/.env | tail -1 | tr -
 OUT_DIR="${CM_EXPORT_DIR:-$(envval CM_EXPORT_DIR)}"; OUT_DIR="${OUT_DIR:-$ROOT/dist}"
 KEEP="${CM_EXPORT_KEEP:-$(envval CM_EXPORT_KEEP)}"; KEEP="${KEEP:-3}"
 STATE="$ROOT/data/state/export-images.txt"
+MOVE_TO="${CM_EXPORT_MOVE_TO:-$(envval CM_EXPORT_MOVE_TO)}"
+if [ -z "$MOVE_TO" ] && grep -qi microsoft /proc/version 2>/dev/null && command -v cmd.exe >/dev/null 2>&1; then
+  WP="$(cd /mnt/c 2>/dev/null && cmd.exe /c "echo %USERPROFILE%" 2>/dev/null | tr -d '\r' || true)"
+  [ -n "$WP" ] && [ -d "$(wslpath -u "$WP" 2>/dev/null)/Downloads" ] && MOVE_TO="$(wslpath -u "$WP")/Downloads"
+fi
+[ "$MOVE_TO" = "none" ] && MOVE_TO=""
 DOCKER="docker"; docker info >/dev/null 2>&1 || DOCKER="sudo docker"
 OWNER="$(stat -c %U "$ROOT")"
 GIT=(git -c "safe.directory=$ROOT")
@@ -87,6 +95,12 @@ printf '%s' "$NEWSTATE" > "$STATE"
 if [ "$(id -u)" -eq 0 ] && [ "$OWNER" != "root" ]; then chown -R "$OWNER": "$DEST" "$STATE" 2>/dev/null || true; fi
 ls -1d "$OUT_DIR"/cm-offline-*/ 2>/dev/null | sort | head -n "-$KEEP" | xargs -r rm -rf
 
+SIZE="$(du -sh "$DEST" | cut -f1)"
+if [ -n "$MOVE_TO" ]; then
+  if mkdir -p "$MOVE_TO" 2>/dev/null && mv "$DEST" "$MOVE_TO/"; then DEST="$MOVE_TO/$NAME"
+  else echo "[WARN] ย้ายไป $MOVE_TO ไม่สำเร็จ -> ชุดยังอยู่ที่ $DEST"; fi
+fi
 echo
 cat "$DEST/README.txt"
-echo "โฟลเดอร์: $DEST ($(du -sh "$DEST" | cut -f1))"
+echo "โฟลเดอร์: $DEST ($SIZE)"
+case "$DEST" in /mnt/[a-z]/*) echo "Windows : $(wslpath -w "$DEST" 2>/dev/null || echo "$DEST")" ;; esac

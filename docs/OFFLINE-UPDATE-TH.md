@@ -28,6 +28,9 @@
 "เปลี่ยน" = image ID ต่างจากชุดที่ส่งออกครั้งก่อน (จำไว้ใน `data/state/export-images.txt`)
 ไม่มี image เปลี่ยน -> ชุดนั้นมีแค่โค้ด (README บอก "image ที่อัปเดต: ไม่มี")
 
+สร้างเสร็จแล้ว**ย้ายไปที่ Downloads ของ Windows ให้เอง** (บน WSL) เช่น `C:\Users\saknarin.i\Downloads\cm-offline-<วันเวลา>-<commit>\`
+(ระบุที่อื่น: `CM_EXPORT_MOVE_TO=/mnt/d/offline` · ไม่ย้าย: `CM_EXPORT_MOVE_TO=none` ใน `docker/.env` · ที่ Downloads ไม่ลบชุดเก่าให้)
+
 เปลี่ยนที่เก็บใน `docker/.env` เช่น Downloads ของ Windows: `CM_EXPORT_DIR=/mnt/c/Users/saknarin.i/Downloads/cm-offline` · จำนวนชุดที่เก็บ `CM_EXPORT_KEEP=3`
 
 ## 2. เครื่องที่ออกเน็ตไม่ได้
