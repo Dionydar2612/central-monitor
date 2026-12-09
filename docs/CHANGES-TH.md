@@ -1,7 +1,8 @@
 # เพิ่มเติม (9 ธ.ค. 2026): cm-update ทำชุดอัปเดต offline ให้ทุกครั้ง (สำหรับเครื่องที่ออกเน็ตไม่ได้)
-- หลัง build เสร็จ cm-update ทำไฟล์ dist/cm-offline-<วันเวลา>-<commit>.tar (image + โค้ด + สคริปต์ติดตั้ง) เก็บ 3 ชุดล่าสุด
-- เปลี่ยนที่เก็บ: CM_EXPORT_DIR ใน docker/.env · ทำจาก image ปัจจุบัน: cm-update --export · ปิด: cm-update --no-export
-- เครื่องปลายทาง: tar -xf <ไฟล์> && bash offline-update.sh (สำรอง -> วางโค้ด -> docker load -> install.sh --keep แบบไม่ build)
+- หลัง build เสร็จ cm-update ทำโฟลเดอร์ dist/cm-offline-<วันเวลา>-<commit>/ เก็บ 3 ชุดล่าสุด
+- ส่งเฉพาะ image ที่เปลี่ยน และแยกไฟล์ละ 1 image: central-api.tar.gz / central-puller.tar.gz / deploy-manager.tar.gz + src.tar.gz + README.txt (บอกว่าอัปเดตตัวไหน)
+- เปลี่ยนที่เก็บ: CM_EXPORT_DIR ใน docker/.env · cm-update --export / --no-export · ทุก image: scripts/export-offline.sh --all
+- เครื่องปลายทาง: bash <โฟลเดอร์>/offline-update.sh (สำรอง -> วางโค้ด -> docker load ทีละไฟล์ -> install.sh --keep ไม่ build)
 - install.sh รองรับ CM_NO_BUILD=1 · คู่มือ docs/OFFLINE-UPDATE-TH.md
 
 ---

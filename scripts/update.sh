@@ -8,7 +8,7 @@
 #   cm-update --where      บอกว่าโปรเจกต์ติดตั้งอยู่ที่ไหน
 #   cm-update --export     ทำชุดอัปเดต offline จาก image ที่มีอยู่ (ไม่ดึงโค้ด / ไม่ build)
 #   cm-update --no-export  อัปเดตโดยไม่ทำชุด offline
-#     ปกติหลัง build เสร็จจะทำชุด offline (image + โค้ด) ให้ทุกครั้ง -> dist/cm-offline-*.tar (scripts/export-offline.sh)
+#     ปกติหลัง build เสร็จจะทำชุด offline ให้ทุกครั้ง -> dist/cm-offline-*/ (เฉพาะ image ที่เปลี่ยน แยกไฟล์ละ image · scripts/export-offline.sh)
 #
 #   เครื่องอื่นที่ยังไม่มีคำสั่งนี้ (ติดตั้งจาก zip / ไม่รู้ path) ใช้คำสั่งเดียว:
 #     curl -fsSL https://raw.githubusercontent.com/Dionydar2612/central-monitor/main/scripts/update.sh | bash
