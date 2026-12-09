@@ -1,3 +1,11 @@
+# เพิ่มเติม (9 ธ.ค. 2026): cm-update ทำชุดอัปเดต offline ให้ทุกครั้ง (สำหรับเครื่องที่ออกเน็ตไม่ได้)
+- หลัง build เสร็จ cm-update ทำไฟล์ dist/cm-offline-<วันเวลา>-<commit>.tar (image + โค้ด + สคริปต์ติดตั้ง) เก็บ 3 ชุดล่าสุด
+- เปลี่ยนที่เก็บ: CM_EXPORT_DIR ใน docker/.env · ทำจาก image ปัจจุบัน: cm-update --export · ปิด: cm-update --no-export
+- เครื่องปลายทาง: tar -xf <ไฟล์> && bash offline-update.sh (สำรอง -> วางโค้ด -> docker load -> install.sh --keep แบบไม่ build)
+- install.sh รองรับ CM_NO_BUILD=1 · คู่มือ docs/OFFLINE-UPDATE-TH.md
+
+---
+
 # เพิ่มเติม (9 ธ.ค. 2026): build image ที่เครื่องอื่น แล้วนำไปโหลดบนเครื่อง central (central ต่อเน็ตตอน build ไม่ได้)
 - Windows ที่มี Docker Desktop + อินเทอร์เน็ต: ดับเบิลคลิก scripts\build-images.bat -> dist\cm-images-<เวลา>.tar (central-api + central-puller · Deploy Manager เลือกได้)
 - เครื่อง central: bash scripts/load-images.sh <ไฟล์ .tar> -> สำรอง image เดิม (data/state/image-backup/) · docker load · compose up --no-build

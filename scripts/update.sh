@@ -6,6 +6,9 @@
 #   cm-update --check      ดูอย่างเดียวว่ามีอัปเดตอะไรบ้าง ยังไม่เปลี่ยนอะไร
 #   cm-update --rebuild    build + restart ใหม่ แม้ไม่มีโค้ดใหม่
 #   cm-update --where      บอกว่าโปรเจกต์ติดตั้งอยู่ที่ไหน
+#   cm-update --export     ทำชุดอัปเดต offline จาก image ที่มีอยู่ (ไม่ดึงโค้ด / ไม่ build)
+#   cm-update --no-export  อัปเดตโดยไม่ทำชุด offline
+#     ปกติหลัง build เสร็จจะทำชุด offline (image + โค้ด) ให้ทุกครั้ง -> dist/cm-offline-*.tar (scripts/export-offline.sh)
 #
 #   เครื่องอื่นที่ยังไม่มีคำสั่งนี้ (ติดตั้งจาก zip / ไม่รู้ path) ใช้คำสั่งเดียว:
 #     curl -fsSL https://raw.githubusercontent.com/Dionydar2612/central-monitor/main/scripts/update.sh | bash
@@ -21,17 +24,20 @@
 #      ไฟล์ที่ถูกแก้บนเครื่องนี้ (นอกจาก puller.yaml) ถูกเก็บด้วย git stash ไม่หาย
 #   4) คืน config/puller.yaml ของเครื่องนี้ (รายชื่อเครื่องที่เพิ่มจากหน้า Settings ไม่หาย)
 #   5) bash install.sh --keep  (คง .env + SSH key เดิม, build, restart, อัปเดต ISM policy)
+#   6) ทำชุดอัปเดต offline สำหรับเครื่องที่ออกเน็ตไม่ได้ (scripts/export-offline.sh)
 # =====================================================================
 set -euo pipefail
 
 REPO_URL="${CM_REPO:-https://github.com/Dionydar2612/central-monitor.git}"
 
-CHECK=0; REBUILD=0; DIR_ARG=""
+CHECK=0; REBUILD=0; DIR_ARG=""; EXPORT=1; EXPORT_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --check)   CHECK=1 ;;
     --rebuild) REBUILD=1 ;;
     --where)   WHERE=1 ;;
+    --export)  EXPORT_ONLY=1 ;;
+    --no-export) EXPORT=0 ;;
     --dir)     shift; DIR_ARG="${1:-}" ;;
     -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null || true; exit 0 ;;
     *) echo "ไม่รู้จักตัวเลือก: $1 (ดู cm-update --help)" >&2; exit 1 ;;
@@ -60,6 +66,7 @@ else
 fi
 cd "$ROOT"
 [ "${WHERE:-0}" -eq 1 ] && { echo "$ROOT"; exit 0; }
+[ "$EXPORT_ONLY" -eq 1 ] && exec bash "$ROOT/scripts/export-offline.sh"
 
 say() { printf '\n==> %s\n' "$*"; }
 command -v git >/dev/null || { echo "ต้องมี git ก่อน:  sudo apt install -y git" >&2; exit 1; }
@@ -98,7 +105,7 @@ fi
 echo "โปรเจกต์: $ROOT"
 
 # --- 1) มีอะไรใหม่ ---------------------------------------------------
-say "1/5 ตรวจโค้ดใหม่ที่ GitHub"
+say "1/6 ตรวจโค้ดใหม่ที่ GitHub"
 BRANCH="$(g rev-parse --abbrev-ref HEAD)"
 UPSTREAM="$(g rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null || echo "origin/$BRANCH")"
 g fetch --quiet origin
@@ -116,7 +123,7 @@ fi
 
 # --- 2) สำรองค่าของเครื่องนี้ --------------------------------------------
 BK="data/state/update-backup/$(date +%Y%m%d-%H%M%S)"
-say "2/5 สำรอง config/puller.yaml + docker/.env -> $BK/"
+say "2/6 สำรอง config/puller.yaml + docker/.env -> $BK/"
 mkdir -p "$BK"
 [ -f config/puller.yaml ] && cp -p config/puller.yaml "$BK/puller.yaml"
 [ -f docker/.env ] && cp -p docker/.env "$BK/.env"
@@ -125,7 +132,7 @@ ls -1d data/state/update-backup/*/ 2>/dev/null | sort | head -n -10 | xargs -r r
 
 # --- 3) ดึงโค้ด -------------------------------------------------------
 if [ "$NEW" -gt 0 ]; then
-  say "3/5 ดึงโค้ดใหม่"
+  say "3/6 ดึงโค้ดใหม่"
   # รุ่นเก่า puller.yaml ยังอยู่ใน git -> ปล่อยให้ git จัดการไฟล์นี้ได้ (มีสำรองแล้ว คืนในขั้นที่ 4)
   if g ls-files --error-unmatch config/puller.yaml >/dev/null 2>&1; then
     g checkout -- config/puller.yaml
@@ -141,11 +148,11 @@ if [ "$NEW" -gt 0 ]; then
   fi
   echo "ตอนนี้: $(g log -1 --format='%h %ad %s' --date=short)"
 else
-  say "3/5 ไม่มีโค้ดใหม่ (--rebuild)"
+  say "3/6 ไม่มีโค้ดใหม่ (--rebuild)"
 fi
 
 # --- 4) คืนค่าของเครื่องนี้ ---------------------------------------------
-say "4/5 คืน config/puller.yaml ของเครื่องนี้"
+say "4/6 คืน config/puller.yaml ของเครื่องนี้"
 if [ -f "$BK/puller.yaml" ]; then
   cp -p "$BK/puller.yaml" config/puller.yaml
 elif [ ! -f config/puller.yaml ]; then
@@ -155,8 +162,14 @@ fi
 echo "รายชื่อเครื่อง: $(grep -cE '^  - name:' config/puller.yaml || true) เครื่อง"
 
 # --- 5) build + restart --------------------------------------------------
-say "5/5 build + restart (install.sh --keep)"
+say "5/6 build + restart (install.sh --keep)"
 bash install.sh --keep
+
+# --- 6) ชุดอัปเดต offline -------------------------------------------------
+if [ "$EXPORT" -eq 1 ] && [ -f scripts/export-offline.sh ]; then
+  say "6/6 ทำชุดอัปเดต offline (image + โค้ด) สำหรับเครื่องที่ออกเน็ตไม่ได้"
+  bash scripts/export-offline.sh || echo "[WARN] ทำชุด offline ไม่สำเร็จ (ระบบอัปเดตเสร็จแล้ว ใช้งานได้ปกติ) ลองใหม่: cm-update --export"
+fi
 
 echo
 echo "อัปเดตเสร็จ  สำรองค่าเดิมไว้ที่ $ROOT/$BK"

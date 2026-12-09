@@ -234,7 +234,9 @@ WAS_RUNNING="$( cd docker && $DOCKER compose ps -q central-api 2>/dev/null || tr
 # Deploy Manager รุ่นเก่า 2 container (รวมเป็น central-deploy-manager พอร์ต 8091 เดิม) -> ลบก่อนกันพอร์ตชน
 $DOCKER rm -f central-deploy-frontend central-deploy-backend >/dev/null 2>&1 || true
 # --remove-orphans: ลบ container ที่เลิกใช้แล้ว (buffer-cleaner รวมเข้า central-puller)
-( cd docker && $DOCKER compose up -d --build --remove-orphans )
+# CM_NO_BUILD=1 (scripts/offline-update.sh): ใช้ image ที่ docker load มา ไม่ build (เครื่องออกเน็ตไม่ได้)
+BUILD_OPT="--build"; [ "${CM_NO_BUILD:-0}" = 1 ] && BUILD_OPT="--no-build"
+( cd docker && $DOCKER compose up -d $BUILD_OPT --remove-orphans )
 # central-agent-gw อยู่ใน profile agent-push: ปิด profile แล้ว container เดิมยังค้าง -> ลบ
 if [ "${AGENT_PUSH:-0}" != 1 ]; then $DOCKER rm -f central-agent-gw >/dev/null 2>&1 || true; fi
 if [ -n "$WAS_RUNNING" ]; then
