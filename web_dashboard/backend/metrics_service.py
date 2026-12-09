@@ -91,13 +91,14 @@ def _disk_used_pct(l):
 
 
 LINUX_PROMQL = {
-    # CPU average 5m (%) = 100 - เวลา idle เฉลี่ยทุก core ย้อนหลัง 5 นาที
+    # CPU 5m (%) = สัดส่วนเวลาที่ไม่ idle ต่อเวลา CPU ทั้งหมด (ทุก mode) ย้อนหลัง 5 นาที
+    #   ไม่ใช้ "100 - idle/วินาที" เพราะบน WSL / VM ตัวนับ idle เดินเร็วกว่านาฬิกาได้ -> ติดลบ · clamp 0-100
     "cpu": lambda l: (
-        f'100 - (avg by(instance) (rate(node_cpu_seconds_total{{{l},mode="idle"}}[5m])) * 100)'
+        f'clamp(100 * (1 - sum by(instance) (rate(node_cpu_seconds_total{{{l},mode="idle"}}[5m])) / sum by(instance) (rate(node_cpu_seconds_total{{{l}}}[5m]))), 0, 100)'
     ),
     # CPU % แยกทีละ core (เฉลี่ย 5 นาที) -> การ์ด "CPU process per CPU core"
     "cpu_core": lambda l: (
-        f'100 - (avg by(cpu) (rate(node_cpu_seconds_total{{{l},mode="idle"}}[5m])) * 100)'
+        f'clamp(100 * (1 - sum by(cpu) (rate(node_cpu_seconds_total{{{l},mode="idle"}}[5m])) / sum by(cpu) (rate(node_cpu_seconds_total{{{l}}}[5m]))), 0, 100)'
     ),
     # Memory % = 1 - available/total
     "memory": lambda l: (
@@ -130,13 +131,13 @@ LINUX_PROMQL = {
     ),
     # CPU แยกประเภท (%): user = โปรแกรม, system = kernel, iowait = รอดิสก์
     "cpu_user": lambda l: (
-        f'avg(rate(node_cpu_seconds_total{{{l},mode="user"}}[5m])) * 100'
+        f'100 * sum(rate(node_cpu_seconds_total{{{l},mode="user"}}[5m])) / sum(rate(node_cpu_seconds_total{{{l}}}[5m]))'
     ),
     "cpu_system": lambda l: (
-        f'avg(rate(node_cpu_seconds_total{{{l},mode="system"}}[5m])) * 100'
+        f'100 * sum(rate(node_cpu_seconds_total{{{l},mode="system"}}[5m])) / sum(rate(node_cpu_seconds_total{{{l}}}[5m]))'
     ),
     "cpu_iowait": lambda l: (
-        f'avg(rate(node_cpu_seconds_total{{{l},mode="iowait"}}[5m])) * 100'
+        f'100 * sum(rate(node_cpu_seconds_total{{{l},mode="iowait"}}[5m])) / sum(rate(node_cpu_seconds_total{{{l}}}[5m]))'
     ),
     # Load average และจำนวน core (เส้นอ้างอิง: load เกินจำนวน core = มีงานรอคิว CPU)
     "load1": lambda l: f"node_load1{{{l}}}",

@@ -42,7 +42,7 @@ _DEV = 'device!~"(lo|veth.*|docker.*|br-.*|virbr.*|cni.*|flannel.*|cali.*)"'
 # query รวม: (ชื่อค่า, PromQL, label ที่ใช้แยกเครื่อง)
 BATCH = [
     ("up", 'max by(web) (up{web!=""})', "web"),
-    ("cpu", '100 - avg by(web) (rate(node_cpu_seconds_total{web!="",mode="idle"}[5m])) * 100', "web"),
+    ("cpu", 'clamp(100 * (1 - sum by(web) (rate(node_cpu_seconds_total{web!="",mode="idle"}[5m])) / sum by(web) (rate(node_cpu_seconds_total{web!=""}[5m]))), 0, 100)', "web"),
     ("memory", '(1 - max by(web) (node_memory_MemAvailable_bytes{web!=""}) / '
                'max by(web) (node_memory_MemTotal_bytes{web!=""})) * 100', "web"),
     ("disk", f'max by(web) ((1 - node_filesystem_avail_bytes{{web!="",{_FS}}} / '

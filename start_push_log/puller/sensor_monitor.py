@@ -152,7 +152,7 @@ def _linux_exprs(l):
     busy_t = (f"(rate(node_disk_read_time_seconds_total{{{dk}}}[5m]) + "
               f"rate(node_disk_write_time_seconds_total{{{dk}}}[5m]))")
     return {
-        "cpu": f'100 - (avg by(instance) (rate(node_cpu_seconds_total{{{l},mode="idle"}}[5m])) * 100)',
+        "cpu": f'clamp(100 * (1 - sum by(instance) (rate(node_cpu_seconds_total{{{l},mode="idle"}}[5m])) / sum by(instance) (rate(node_cpu_seconds_total{{{l}}}[5m]))), 0, 100)',
         "memory": f"(1 - node_memory_MemAvailable_bytes{{{l}}} / node_memory_MemTotal_bytes{{{l}}}) * 100",
         "mem_available": f"node_memory_MemAvailable_bytes{{{l}}} / node_memory_MemTotal_bytes{{{l}}} * 100",
         "disk": (f"(1 - node_filesystem_avail_bytes{{{fs}}} / "

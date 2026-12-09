@@ -118,15 +118,15 @@ def _linux_performance(l):
     dev = f"{l},{_LINUX_DEV}"
     dk = f"{l},{_LINUX_DISK}"
     q = {
-        "cpu": f'100 - avg(rate(node_cpu_seconds_total{{{l},mode="idle"}}[5m])) * 100',
-        "cpu_user": f'avg(rate(node_cpu_seconds_total{{{l},mode="user"}}[5m])) * 100',
-        "cpu_privileged": f'avg(rate(node_cpu_seconds_total{{{l},mode="system"}}[5m])) * 100',
-        "cpu_iowait": f'avg(rate(node_cpu_seconds_total{{{l},mode="iowait"}}[5m])) * 100',
+        "cpu": f'clamp(100 * (1 - sum(rate(node_cpu_seconds_total{{{l},mode="idle"}}[5m])) / sum(rate(node_cpu_seconds_total{{{l}}}[5m]))), 0, 100)',
+        "cpu_user": f'100 * sum(rate(node_cpu_seconds_total{{{l},mode="user"}}[5m])) / sum(rate(node_cpu_seconds_total{{{l}}}[5m]))',
+        "cpu_privileged": f'100 * sum(rate(node_cpu_seconds_total{{{l},mode="system"}}[5m])) / sum(rate(node_cpu_seconds_total{{{l}}}[5m]))',
+        "cpu_iowait": f'100 * sum(rate(node_cpu_seconds_total{{{l},mode="iowait"}}[5m])) / sum(rate(node_cpu_seconds_total{{{l}}}[5m]))',
         "cores": f'count(node_cpu_seconds_total{{{l},mode="idle"}})',
         "load1": f"max(node_load1{{{l}}})",
         "ctx": f"sum(rate(node_context_switches_total{{{l}}}[5m]))",
         "procs": f"max(node_procs_running{{{l}}})",
-        "*core": f'100 - avg by(cpu) (rate(node_cpu_seconds_total{{{l},mode="idle"}}[5m])) * 100',
+        "*core": f'clamp(100 * (1 - sum by(cpu) (rate(node_cpu_seconds_total{{{l},mode="idle"}}[5m])) / sum by(cpu) (rate(node_cpu_seconds_total{{{l}}}[5m]))), 0, 100)',
         "mem_total": f"max(node_memory_MemTotal_bytes{{{l}}})",
         "mem_avail": f"max(node_memory_MemAvailable_bytes{{{l}}})",
         "cache": f"max(node_memory_Cached_bytes{{{l}}})",
