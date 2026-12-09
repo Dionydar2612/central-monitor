@@ -32,3 +32,6 @@ agent/windows/logs/
 
 # ตัวอย่าง log จริงสำหรับออกแบบ User Analytics (มีข้อมูลจริง ห้าม commit)
 _analytics-sample/
+
+# image ที่ build จาก scripts/build-images.bat
+dist/

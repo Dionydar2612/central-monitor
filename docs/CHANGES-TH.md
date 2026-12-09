@@ -1,3 +1,10 @@
+# เพิ่มเติม (9 ธ.ค. 2026): build image ที่เครื่องอื่น แล้วนำไปโหลดบนเครื่อง central (central ต่อเน็ตตอน build ไม่ได้)
+- Windows ที่มี Docker Desktop + อินเทอร์เน็ต: ดับเบิลคลิก scripts\build-images.bat -> dist\cm-images-<เวลา>.tar (central-api + central-puller · Deploy Manager เลือกได้)
+- เครื่อง central: bash scripts/load-images.sh <ไฟล์ .tar> -> สำรอง image เดิม (data/state/image-backup/) · docker load · compose up --no-build
+- หลังโหลดแล้ว อย่ารัน cm-update --rebuild (จะ build ทับ) · ย้อนกลับ = load-images.sh <ไฟล์สำรอง>
+
+---
+
 # แก้ (9 ธ.ค. 2026): CPU Usage ติดลบ (เช่น -4.8% บนเครื่อง WSL / VM)
 - เดิมคำนวณ 100 - (เวลา idle ต่อวินาที) -> บน WSL / VM ตัวนับ idle ของ kernel เดินเร็วกว่านาฬิกาจริงได้ เลยเกิน 100% แล้วติดลบ
 - ใหม่: CPU % = เวลาที่ไม่ idle ÷ เวลา CPU ทั้งหมดทุก mode (ไม่ขึ้นกับนาฬิกา) + จำกัด 0-100 · User / System / I/O wait ใช้ตัวหารเดียวกัน (รวมกันไม่เกิน 100)
