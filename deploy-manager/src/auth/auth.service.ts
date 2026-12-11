@@ -37,10 +37,11 @@ export class AuthService {
   private async issue(p: CentralProfile) {
     if (!p.access?.deploy?.length) throw new ForbiddenException('บัญชีนี้ยังไม่ได้รับสิทธิ์ Deploy Manager');
     const user = await this.linkUser(p);
-    const payload = { sub: user.id, email: user.email, username: p.username, role: user.role, access: p.access.deploy };
+    const machines = user.role === 'ADMIN' ? null : (p.machines ?? null);
+    const payload = { sub: user.id, email: user.email, username: p.username, role: user.role, access: p.access.deploy, machines };
     return {
       accessToken: this.jwtService.sign(payload),
-      user: { id: user.id, email: user.email, username: p.username, displayName: user.displayName, role: user.role, access: p.access.deploy },
+      user: { id: user.id, email: user.email, username: p.username, displayName: user.displayName, role: user.role, access: p.access.deploy, machines },
     };
   }
 

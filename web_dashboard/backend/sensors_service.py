@@ -145,14 +145,16 @@ def get_incidents(hours=24, web=None, include_ongoing=True, limit=1000):
     return rows[:limit]
 
 
-def summary():
+def summary(allowed=None):
+    """allowed = ชื่อเครื่องที่ผู้ใช้เห็น (User Management > เครื่องที่เห็น) None = ทุกเครื่อง"""
     data = load_sensors()
     counts = {s: 0 for s in STATUSES}
     counts["acknowledged"] = 0
     since = time.time() - 86400
+    ok = (lambda w: True) if allowed is None else (lambda w: w in allowed)
     counts["recovered_24h"] = sum(1 for i in _load_incidents()
-                                  if i.get("ended_by") == "recovered" and (i.get("end") or 0) >= since)
-    for s in _attach_acks(data.get("sensors", [])):
+                                  if i.get("ended_by") == "recovered" and (i.get("end") or 0) >= since and ok(i.get("web")))
+    for s in _attach_acks([x for x in data.get("sensors", []) if ok(x.get("web"))]):
         if s.get("ack"):
             counts["acknowledged"] += 1
         else:

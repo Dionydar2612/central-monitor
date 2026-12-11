@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   users.html - User Management (admin): ผู้ใช้คนเดียวกันทั้ง Central Monitor และ Deploy Manager
-    ผู้ใช้     : เพิ่ม / แก้ / ลบ · role · อีเมล · สิทธิ์รายหน้า Central + Deploy Manager · ผูก Microsoft 365
+    ผู้ใช้     : เพิ่ม / แก้ / ลบ · role · อีเมล · สิทธิ์รายหน้า Central + Deploy Manager · เครื่องที่เห็น (กลุ่ม / รายเครื่อง) · ผูก Microsoft 365
     Microsoft 365 : Tenant / Client ID / Secret / Redirect URI (ย้ายมาจาก Deploy Manager)
     การเข้าใช้  : login / logout ของ Central + Deploy Manager (login / SSO / เปิดหน้า)
   ข้อมูล: /api/users* /api/ms365 /api/access-log (api.py -> users_service.py)
@@ -30,8 +30,8 @@
 <section class="card" id="umUsers">
 <div class="top"><h2>ผู้ใช้</h2><button class="st-btn primary" id="umAdd" type="button">+ เพิ่มผู้ใช้</button></div>
 <div class="tblw"><table>
-<thead><tr><th>ผู้ใช้</th><th>อีเมล</th><th>Role</th><th>Central Monitor</th><th>Deploy Manager</th><th>Login ล่าสุด</th><th></th></tr></thead>
-<tbody id="umBody"><tr><td colspan="7" class="empty">Loading...</td></tr></tbody>
+<thead><tr><th>ผู้ใช้</th><th>อีเมล</th><th>Role</th><th>Central Monitor</th><th>Deploy Manager</th><th>เครื่องที่เห็น</th><th>Login ล่าสุด</th><th></th></tr></thead>
+<tbody id="umBody"><tr><td colspan="8" class="empty">Loading...</td></tr></tbody>
 </table></div>
 <div class="st-msg" id="umMsg" role="status"></div>
 </section>
@@ -48,6 +48,11 @@
 <div class="um-acc" data-u="access">
 <div class="um-accbox"><div class="um-acchead"><b>Central Monitor</b><span><button class="st-btn sm" type="button" data-all="central">ทั้งหมด</button><button class="st-btn sm" type="button" data-none="central">ไม่มี</button></span></div><div class="um-checks" id="accCentral"></div></div>
 <div class="um-accbox"><div class="um-acchead"><b>Deploy Manager</b><span><button class="st-btn sm" type="button" data-all="deploy">ทั้งหมด</button><button class="st-btn sm" type="button" data-none="deploy">ไม่มี</button></span></div><div class="um-checks" id="accDeploy"></div></div>
+<div class="st-err"></div>
+</div>
+<div class="um-accbox um-scope" id="scopeBox" data-u="scope">
+<div class="um-acchead"><b>เครื่องที่เห็น <span class="um-chip" id="scopeSum"></span></b><span><input id="scopeQ" placeholder="ค้นหาเครื่อง / กลุ่ม" autocomplete="off"><button class="st-btn sm" type="button" id="scopeClear">ทุกเครื่อง</button></span></div>
+<div class="um-scope-cols"><div><div class="um-sub">กลุ่ม</div><div class="um-checks one" id="scopeGroups"></div></div><div><div class="um-sub">รายเครื่อง</div><div class="um-checks one" id="scopeMachines"></div></div></div>
 <div class="st-err"></div>
 </div>
 <div class="st-grid">

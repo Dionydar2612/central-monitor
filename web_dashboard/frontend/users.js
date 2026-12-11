@@ -6,7 +6,7 @@
    ===================================================================== */
 "use strict";
 const $ = id => document.getElementById(id);
-const U = { data: null, editing: null, tab: "users" };
+const U = { data: null, editing: null, tab: "users", scope: { groups: [], machines: [] } };
 
 function esc(v) { return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;"); }
 async function api(method, url, body) {
@@ -29,14 +29,41 @@ function chips(part, keys, role) {
     return keys.map(k => `<span class="um-chip">${esc(label(part, k))}</span>`).join("");
 }
 
+/* ---------- เครื่องที่เห็น (กลุ่ม = รวมกลุ่มย่อย + เครื่องที่เพิ่มเข้ากลุ่มทีหลัง · ไม่ติ๊ก = ทุกเครื่อง) ---------- */
+function scopeText(sc, role) {
+    if (role === "admin" || (!sc.groups.length && !sc.machines.length)) return `<span class="um-chip all">ทุกเครื่อง</span>`;
+    return sc.groups.map(g => `<span class="um-chip">📁 ${esc(g)}</span>`).join("") + sc.machines.map(m => `<span class="um-chip">${esc(m)}</span>`).join("");
+}
+const inGroup = (grp, g) => grp === g || grp.startsWith(g + "/");
+function renderScope(sc) {
+    const cat = U.data.machines || { list: [], groups: [] }, q = ($("scopeQ").value || "").trim().toLowerCase();
+    const groupsOn = sc.groups, match = t => !q || t.toLowerCase().includes(q);
+    $("scopeGroups").innerHTML = cat.groups.filter(match).map(g => {
+        const depth = g.split("/").length - 1, n = cat.list.filter(m => inGroup(m.group, g)).length;
+        const parentOn = groupsOn.some(x => x !== g && inGroup(g, x));
+        return `<label class="st-check" style="padding-left:${depth * 18}px"><input type="checkbox" data-sg="${esc(g)}"${groupsOn.includes(g) || parentOn ? " checked" : ""}${parentOn ? " disabled" : ""}> ${esc(g.split("/").pop())} <small class="st-mut">${n}</small></label>`;
+    }).join("") || `<div class="st-mut">ไม่มีกลุ่ม</div>`;
+    $("scopeMachines").innerHTML = cat.list.filter(m => match(m.name) || match(m.group)).map(m => {
+        const viaGroup = groupsOn.some(g => inGroup(m.group, g));
+        return `<label class="st-check"><input type="checkbox" data-sm="${esc(m.name)}"${viaGroup || sc.machines.includes(m.name) ? " checked" : ""}${viaGroup ? " disabled" : ""}> ${esc(m.name)} <small class="st-mut">${esc(m.group || "-")}</small></label>`;
+    }).join("") || `<div class="st-mut">ไม่มีเครื่อง</div>`;
+    const cnt = cat.list.filter(m => sc.machines.includes(m.name) || groupsOn.some(g => inGroup(m.group, g))).length;
+    $("scopeSum").textContent = !groupsOn.length && !sc.machines.length ? "ทุกเครื่อง" : `${cnt} / ${cat.list.length} เครื่อง`;
+    $("scopeSum").className = "um-chip" + (!groupsOn.length && !sc.machines.length ? " all" : "");
+}
+function pickedScope() {
+    /* เก็บค่าที่ติ๊กไว้นอกช่องค้นหาด้วย (U.scope) */
+    return { groups: U.scope.groups.slice(), machines: U.scope.machines.slice() };
+}
+
 /* ---------- ผู้ใช้ ---------- */
 async function loadUsers() {
     try { U.data = await api("GET", "/api/users"); } catch (e) { if (e.message !== "auth") say("umMsg", "โหลดผู้ใช้ไม่สำเร็จ: " + e.message, "bad"); return; }
     const d = U.data;
-    const rows = [`<tr><td><b>${esc(d.builtin_admin)}</b> <small class="st-mut">docker/.env</small></td><td>-</td><td>admin</td><td>${chips("central", [], "admin")}</td><td>${chips("deploy", [], "admin")}</td><td>-</td><td></td></tr>`];
+    const rows = [`<tr><td><b>${esc(d.builtin_admin)}</b> <small class="st-mut">docker/.env</small></td><td>-</td><td>admin</td><td>${chips("central", [], "admin")}</td><td>${chips("deploy", [], "admin")}</td><td>${scopeText({ groups: [], machines: [] }, "admin")}</td><td>-</td><td></td></tr>`];
     d.users.forEach(u => rows.push(`<tr data-name="${esc(u.username)}"><td><b>${esc(u.username)}</b>${u.display_name ? `<br><small class="st-mut">${esc(u.display_name)}</small>` : ""}</td>`
         + `<td>${esc(u.email || "-")}${u.ms365.enabled ? ` <span class="um-chip">MS365</span>` : ""}</td><td>${esc(u.role)}</td>`
-        + `<td>${chips("central", u.access.central, u.role)}</td><td>${chips("deploy", u.access.deploy, u.role)}</td><td>${when(u.last_login)}</td>`
+        + `<td>${chips("central", u.access.central, u.role)}</td><td>${chips("deploy", u.access.deploy, u.role)}</td><td>${scopeText(u.scope, u.role)}</td><td>${when(u.last_login)}</td>`
         + `<td><div class="st-actions"><button class="st-btn sm" data-edit="${esc(u.username)}">แก้ไข</button><button class="st-btn sm danger" data-del="${esc(u.username)}">ลบ</button></div></td></tr>`));
     $("umBody").innerHTML = rows.join("");
     const sel = $("lgUser"), cur = sel.value;
@@ -50,6 +77,7 @@ function renderChecks(acc) {
     const admin = $("f_role").value === "admin";
     $("accCentral").innerHTML = checks("central", acc.central, admin);
     $("accDeploy").innerHTML = checks("deploy", acc.deploy, admin);
+    $("scopeBox").hidden = admin;                  /* admin เห็นทุกเครื่องเสมอ */
 }
 function openForm(u) {
     U.editing = u ? u.username : null;
@@ -62,6 +90,9 @@ function openForm(u) {
     $("f_role").value = u ? u.role : "viewer";
     $("f_ms").checked = !!(u && u.ms365.enabled); $("f_msmail").value = u ? u.ms365.email : "";
     renderChecks(u ? u.access : { central: U.data.defaults.central.slice(), deploy: [] });
+    U.scope = u ? { groups: u.scope.groups.slice(), machines: u.scope.machines.slice() } : { groups: [], machines: [] };
+    $("scopeQ").value = "";
+    renderScope(U.scope);
     $("umForm").hidden = false;
     $("umForm").scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -70,7 +101,7 @@ async function saveForm() {
     document.querySelectorAll("#umForm .st-err").forEach(n => { n.textContent = ""; });
     const body = { display_name: $("f_disp").value.trim(), email: $("f_email").value.trim(), role: $("f_role").value,
                    ms365: { enabled: $("f_ms").checked, email: $("f_msmail").value.trim() } };
-    if ($("f_role").value !== "admin") body.access = { central: picked("central"), deploy: picked("deploy") };
+    if ($("f_role").value !== "admin") { body.access = { central: picked("central"), deploy: picked("deploy") }; body.scope = pickedScope(); }
     if ($("f_pass").value) body.password = $("f_pass").value;
     try {
         if (U.editing) await api("PUT", "/api/users/" + encodeURIComponent(U.editing), body);
@@ -148,6 +179,18 @@ function showTab(t) {
     $("msSave").onclick = saveMs;
     $("lgReload").onclick = loadLog; $("lgSys").onchange = loadLog; $("lgUser").onchange = loadLog;
     $("f_role").onchange = () => renderChecks({ central: picked("central"), deploy: picked("deploy") });
+    $("scopeQ").oninput = () => renderScope(U.scope);
+    $("scopeClear").onclick = () => { U.scope = { groups: [], machines: [] }; renderScope(U.scope); };
+    $("scopeBox").addEventListener("change", e => {
+        const g = e.target.dataset.sg, m = e.target.dataset.sm;
+        if (g !== undefined) {
+            U.scope.groups = e.target.checked ? [...new Set([...U.scope.groups.filter(x => !inGroup(x, g)), g])] : U.scope.groups.filter(x => x !== g);
+            /* เครื่องที่อยู่ในกลุ่มที่ติ๊กแล้ว ไม่ต้องเก็บแยก */
+            U.scope.machines = U.scope.machines.filter(n => { const x = (U.data.machines.list.find(y => y.name === n) || {}).group || ""; return !U.scope.groups.some(gg => inGroup(x, gg)); });
+        }
+        if (m !== undefined) U.scope.machines = e.target.checked ? [...new Set([...U.scope.machines, m])] : U.scope.machines.filter(x => x !== m);
+        if (g !== undefined || m !== undefined) renderScope(U.scope);
+    });
     $("umForm").addEventListener("click", e => {
         const a = e.target.dataset.all, n = e.target.dataset.none;
         if (a || n) document.querySelectorAll(`[data-acc="${a || n}"]:not(:disabled)`).forEach(c => { c.checked = !!a; });

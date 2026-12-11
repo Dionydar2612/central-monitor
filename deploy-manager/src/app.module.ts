@@ -18,6 +18,7 @@ import { AuditModule } from './audit/audit.module';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { RolesGuard } from './auth/guards/roles.guard';
 import { PageGuard } from './auth/guards/page.guard';
+import { MachineGuard } from './auth/guards/machine.guard';
 import { SystemBackupModule } from './system-backup/system-backup.module';
 
 @Module({
@@ -42,6 +43,7 @@ import { SystemBackupModule } from './system-backup/system-backup.module';
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_GUARD, useClass: PageGuard },
+    { provide: APP_GUARD, useClass: MachineGuard },
   ],
 })
 export class AppModule {}

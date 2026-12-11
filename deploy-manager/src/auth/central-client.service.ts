@@ -7,6 +7,8 @@ export interface CentralProfile {
   email: string;
   display_name: string;
   access: { central: string[]; deploy: string[] };
+  // เครื่องที่เห็น (ชื่อเครื่อง) null = ทุกเครื่อง
+  machines?: string[] | null;
 }
 
 // เรียก central-api (/api/internal/*) ด้วย DEPLOY_CENTRAL_TOKEN (header X-Central-Token)

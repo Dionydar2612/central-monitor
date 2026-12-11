@@ -12,6 +12,7 @@ export interface LoginResponse {
     displayName: string | null;
     role: string;
     access: string[];
+    machines?: string[] | null;
   };
 }
 

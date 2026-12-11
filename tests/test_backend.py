@@ -1359,6 +1359,56 @@ class Backend(unittest.TestCase):
             for n in ("ann", "bob"):
                 c.delete(f"/api/users/{n}")
 
+    def test_user_machine_scope(self):
+        """User Management > เครื่องที่เห็น: กลุ่ม (รวมกลุ่มย่อย) + รายเครื่อง · กรองผลลัพธ์ / 403 · ส่งรายชื่อให้ Deploy Manager"""
+        c = self.c
+        os.environ["DEPLOY_CENTRAL_TOKEN"] = "dm-token-test"
+        H = {"X-Central-Token": "dm-token-test"}
+        mk = lambda n, grp: {"type": "winrm", "name": n, "host": "10.9.0." + str(len(n)), "group": grp, "logs": [],
+                             "winrm": {"port": 5986, "user": "TQ\\svc", "event_logs": ["System"]}}
+        try:
+            self.assertEqual(self.login("admin", "rootpass"), 200)
+            for n, grp in (("sc-a", "Prod/Web"), ("sc-b", "Prod/DB"), ("sc-c", "Dev")):
+                self.assertEqual(c.post("/api/targets", json=mk(n, grp)).status_code, 201)
+            cat = c.get("/api/users").json["machines"]
+            self.assertTrue({"Prod", "Prod/Web", "Prod/DB", "Dev"} <= set(cat["groups"]))
+            self.assertIn("sc-b", [m["name"] for m in cat["list"]])
+            self.assertEqual(c.post("/api/users", json={"username": "carol", "password": "password1", "role": "operator",
+                                                        "access": {"central": ["dashboard", "settings"], "deploy": ["hosts"]},
+                                                        "scope": {"groups": ["Prod/Web/"], "machines": ["sc-c"]}}).status_code, 201)
+            self.assertEqual(c.put("/api/users/carol", json={"scope": {"groups": "x"}}).status_code, 400)
+            u = [x for x in c.get("/api/users").json["users"] if x["username"] == "carol"][0]
+            self.assertEqual(u["scope"], {"groups": ["Prod/Web"], "machines": ["sc-c"]})
+            c.post("/api/users", json={"username": "dave", "password": "password1", "role": "viewer", "access": {"deploy": ["hosts"]}})
+            self.assertEqual(self.login("carol", "password1"), 200)
+            webs = [w["web"] for w in c.get("/api/web-status").json]
+            self.assertIn("sc-a", webs)
+            self.assertIn("sc-c", webs)
+            self.assertNotIn("sc-b", webs)
+            names = [t["name"] for t in c.get("/api/targets").json["targets"]]
+            self.assertEqual(sorted(n for n in names if n.startswith("sc-")), ["sc-a", "sc-c"])
+            self.assertEqual(c.get("/api/targets/sc-b/log-status").status_code, 403)
+            self.assertEqual(c.get("/api/metrics?web=sc-b").status_code, 403)
+            self.assertEqual(c.put("/api/targets/sc-b/pause", json={"paused": True}).status_code, 403)
+            self.assertNotEqual(c.get("/api/targets/sc-a/log-status").status_code, 403)
+            ov = c.get("/api/overview").json
+            self.assertNotIn("sc-b", [x["web"] for x in ov["servers"]])
+            self.assertEqual(ov["total"], len(ov["servers"]))
+            self.assertIn("sensors", c.get("/api/events/summary").json)
+            prof = c.get("/api/internal/user?username=carol", headers=H).json["user"]
+            self.assertEqual(prof["machines"], ["sc-a", "sc-c"])
+            self.assertIsNone(c.get("/api/internal/user?username=dave", headers=H).json["user"]["machines"])
+            self.assertIsNone(c.get("/api/internal/user?username=admin", headers=H).json["user"]["machines"])
+            self.assertEqual(self.login("dave", "password1"), 200)                # ไม่ได้ตั้ง = เห็นทุกเครื่อง
+            self.assertIn("sc-b", [w["web"] for w in c.get("/api/web-status").json])
+        finally:
+            os.environ.pop("DEPLOY_CENTRAL_TOKEN", None)
+            self.login("admin", "rootpass")
+            for n in ("carol", "dave"):
+                c.delete(f"/api/users/{n}")
+            for n in ("sc-a", "sc-b", "sc-c"):
+                c.delete(f"/api/targets/{n}")
+
 
 if __name__ == "__main__":
     unittest.main()

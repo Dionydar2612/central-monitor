@@ -22,6 +22,9 @@ role (เรียงจากสิทธิ์น้อย -> มาก)
     access.deploy    หน้า Deploy Manager (DEPLOY_PAGES)    ไม่ตั้ง = เข้า Deploy Manager ไม่ได้
     ผู้ใช้คนเดียวกันทั้ง 2 ระบบ: Deploy Manager ตรวจรหัส / SSO ผ่าน central (api.py /api/internal/*) แล้วใช้ access.deploy
     email / display_name / ms365 (เปิด login ด้วย Microsoft 365 + อีเมลที่ผูก) เก็บไว้ในผู้ใช้คนเดียวกัน
+เครื่องที่เห็น (scope) - ผู้ใช้ที่ไม่ใช่ admin เห็นเฉพาะเครื่องในกลุ่ม / รายเครื่องที่เลือก ทั้ง Central และ Deploy Manager
+    scope.groups    กลุ่ม (รวมกลุ่มย่อย + เครื่องที่ย้ายเข้ากลุ่มทีหลัง)   scope.machines  ชื่อเครื่อง
+    ว่างทั้งคู่ = เห็นทุกเครื่อง · ตรวจ / กรองที่ api.py (_machine_scope)
 
 ใช้โดย: auth.py (ตรวจรหัส), api.py (/api/users*, ตรวจสิทธิ์ทุก request, SSO ของ Deploy Manager)
 """
@@ -162,12 +165,24 @@ def effective_access(role, u):
             "deploy": [k for k in DEPLOY_KEYS if isinstance(d, list) and k in d]}
 
 
+SCOPE_ITEM_RE = re.compile(r"^[^\x00-\x1f]{1,200}$")
+
+
+def scope_of(role, u):
+    """เครื่องที่เห็น {groups, machines} (admin / ไม่ได้ตั้ง = ว่าง = ทุกเครื่อง)"""
+    if role == "admin":
+        return {"groups": [], "machines": []}
+    sc = (u or {}).get("scope") or {}
+    return {"groups": [str(x) for x in sc.get("groups") or []], "machines": [str(x) for x in sc.get("machines") or []]}
+
+
 def _public(name, u):
     ms = u.get("ms365") or {}
     return {"username": name, "role": u.get("role"), "created_at": u.get("created_at"),
             "updated_at": u.get("updated_at"), "last_login": u.get("last_login"),
             "email": u.get("email") or "", "display_name": u.get("display_name") or "",
             "access": effective_access(u.get("role"), u),
+            "scope": scope_of(u.get("role"), u),
             "ms365": {"enabled": bool(ms.get("enabled")), "email": ms.get("email") or ""}}
 
 
@@ -195,6 +210,20 @@ def _clean_profile(data, errors, current=None):
                     else:
                         cur[part] = [k for k in keys if k in v]
             out["access"] = cur
+    if "scope" in data:
+        sc = data.get("scope") or {}
+        if not isinstance(sc, dict):
+            errors["scope"] = "scope ไม่ถูกต้อง"
+        else:
+            out_sc = {}
+            for k in ("groups", "machines"):
+                v = sc.get(k) or []
+                if not isinstance(v, list) or len(v) > 2000 or not all(isinstance(x, str) and SCOPE_ITEM_RE.match(x.strip()) for x in v):
+                    errors["scope"] = f"รายการ {k} ไม่ถูกต้อง"
+                    break
+                out_sc[k] = sorted({x.strip().strip("/") for x in v if x.strip().strip("/")})
+            else:
+                out["scope"] = out_sc
     if "ms365" in data:
         ms = data.get("ms365") or {}
         email = str(ms.get("email") or "").strip()
@@ -208,12 +237,12 @@ def profile(name, builtin_admin=None):
     """ข้อมูลผู้ใช้ที่ใช้ร่วมกับ Deploy Manager (SSO / login) · ไม่มีผู้ใช้ -> None · ไม่มีรหัสผ่าน"""
     if builtin_admin and name == builtin_admin:
         return {"username": name, "role": "admin", "email": "", "display_name": name,
-                "access": effective_access("admin", None), "ms365": {"enabled": False, "email": ""}}
+                "access": effective_access("admin", None), "scope": scope_of("admin", None), "ms365": {"enabled": False, "email": ""}}
     u = _load().get(str(name))
     if not u or u.get("role") not in ROLES:
         return None
     p = _public(name, u)
-    return {k: p[k] for k in ("username", "role", "email", "display_name", "access", "ms365")}
+    return {k: p[k] for k in ("username", "role", "email", "display_name", "access", "scope", "ms365")}
 
 
 def can_access(name, role, part, key, builtin_admin=None):

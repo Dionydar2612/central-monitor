@@ -12,6 +12,7 @@ Settings > **User Management** (`/users` · admin เท่านั้น) เ�
 | Role | viewer / operator / admin ของ Central · **admin = ทุกหน้าทั้งสองระบบ** และเป็น ADMIN ใน Deploy Manager |
 | Central Monitor | หน้าที่เข้าได้: Dashboard · Events · Sensor · Apps & Web · Network & Security · NTP · User Analytics · Settings |
 | Deploy Manager | หน้าที่เข้าได้: Build · Terminal · Container Status · Docker Images · Error Logs · Hosts · My SSH Keys · Config Files · Log Folders · Audit Log · System Backup |
+| เครื่องที่เห็น | (ไม่ใช่ admin) ติ๊ก **กลุ่ม** = ทุกเครื่องในกลุ่มนั้น + กลุ่มย่อย + เครื่องที่ย้ายเข้ากลุ่มทีหลัง · ติ๊ก **รายเครื่อง** เพิ่มได้ · ไม่ติ๊กอะไร = ทุกเครื่อง |
 | Login ด้วย Microsoft 365 | เปิด + อีเมลที่ผูก (เตรียมไว้ ยังไม่มีขั้นตอน login ด้วย MS365) |
 
 - ไม่ได้ติ๊กหน้าใน Deploy Manager เลย = เข้า Deploy Manager ไม่ได้ (ไม่เห็นลิงก์ใน Central)
@@ -20,6 +21,13 @@ Settings > **User Management** (`/users` · admin เท่านั้น) เ�
 - operator ยังทำได้เฉพาะสิ่งที่ role อนุญาต (เช่น Settings = เครื่อง + กฎแจ้งเตือน) สิทธิ์รายหน้าเป็นตัวกรองเพิ่มอีกชั้น
 - บัญชี admin จาก `docker/.env` เข้าได้ทุกหน้าเสมอ (กู้ระบบ)
 - เปลี่ยนสิทธิ์แล้ว: Central มีผลทันที · Deploy Manager มีผลเมื่อเปิด / รีเฟรชหน้า
+
+### 1.1 เครื่องที่เห็น
+
+- **Central**: Dashboard / Events / Sensor / Apps / Network / NTP / Settings (operator) แสดงเฉพาะเครื่องที่เห็น ตัวเลขรวม (ทั้งหมด / Down / เฉลี่ย CPU ...) และป้ายบนหัวนับเฉพาะเครื่องเหล่านั้น
+  เรียกข้อมูลของเครื่องอื่นตรง ๆ (เช่น `?web=` / `/api/targets/<เครื่อง>/...`) = 403
+- **Deploy Manager**: Hosts และทุกหน้าที่เลือกเครื่อง แสดงเฉพาะเครื่องที่เห็น · เรียกเครื่องอื่น = 403 · Audit Log แสดงเฉพาะงานของเครื่องเหล่านั้น
+- เปลี่ยนแล้ว Central มีผลทันที · Deploy Manager มีผลเมื่อเปิด / รีเฟรชหน้า
 
 ## 2. เข้า Deploy Manager
 

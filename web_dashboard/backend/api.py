@@ -182,6 +182,10 @@ def require_authentication():
         if request.path.startswith("/api/"):
             return jsonify({"error": "forbidden", "page": page}), 403
         return redirect(_first_page(username, role))
+    # เครื่องที่เห็น (User Management): API ที่อ้างถึงเครื่องที่ไม่ได้รับสิทธิ์ -> 403 · ผลลัพธ์ถูกกรองใน scope_filter
+    sc = _machine_scope()
+    if sc and request.path.startswith("/api/") and request.path not in _SCOPE_SKIP and _touches_hidden(sc[1]):
+        return jsonify({"error": "forbidden", "reason": "machine"}), 403
     needed = _required_role(request.method, request.path)
     if page == "analytics":
         needed = "viewer"                          # User Analytics: admin ให้สิทธิ์รายคนได้
@@ -199,6 +203,92 @@ _SERVICES_PATH = re.compile(r"^/api/targets/[^/]+/services$")
 _WIN_TASKS_PATH = re.compile(r"^/api/host/[^/]+/win-tasks$")
 _NETSEC_REFRESH = re.compile(r"^/api/netsec/[^/]+/refresh$")
 _TARGET_PATH = re.compile(r"^/api/targets/(?!host-key$|winrm-cert$|winrm-test$|windows-setup\.zip$)[^/]+$")
+
+
+# ============================================================
+# เครื่องที่เห็น: ผู้ใช้ที่ไม่ใช่ admin เห็นเฉพาะกลุ่ม / เครื่องที่ admin เลือก (users_service scope)
+#   _machine_scope() -> None (ทุกเครื่อง) หรือ (ชื่อที่เห็น, ชื่อที่ซ่อน) รวม aliases
+#   ขาเข้า: path / query / body ที่อ้างถึงเครื่องที่ซ่อน -> 403 · ขาออก: ตัดรายการ / key ของเครื่องที่ซ่อนออกจาก JSON
+# ============================================================
+
+_SCOPE_SKIP = ("/api/me", "/api/users", "/api/links", "/api/logout", "/api/access-log", "/api/ms365")
+_SCOPE_FIELDS = ("web", "target", "name", "machine")
+
+
+def _scope_sets(sc):
+    groups, names = sc.get("groups") or [], set(sc.get("machines") or [])
+    allowed, hidden, own = set(), set(), []
+    for t in targets_service.list_targets():
+        n = t.get("name")
+        if not n:
+            continue
+        grp = str(t.get("group") or "")
+        ok = n in names or any(grp == x or grp.startswith(x + "/") for x in groups)
+        ids = {n, *[str(a) for a in (t.get("aliases") or []) if a]}
+        (allowed if ok else hidden).update(ids)
+        if ok:
+            own.append(n)
+    return allowed, hidden - allowed, sorted(own)
+
+
+def _machine_scope(username=None, role=None):
+    """None = เห็นทุกเครื่อง · (allowed, hidden, ชื่อเครื่องที่เห็น)"""
+    cached = username is None
+    if cached and hasattr(g, "_mscope"):
+        return g._mscope
+    name = session.get("username", "") if username is None else username
+    role = getattr(g, "role", None) if role is None else role
+    out = None
+    if role != "admin" and name != AUTH_USERNAME:
+        sc = (users_service.profile(name, AUTH_USERNAME) or {}).get("scope") or {}
+        if sc.get("groups") or sc.get("machines"):
+            try:
+                out = _scope_sets(sc)
+            except (OSError, YAMLError):
+                out = (set(), set(), [])
+    if cached:
+        g._mscope = out
+    return out
+
+
+def _touches_hidden(hidden):
+    from urllib.parse import unquote
+    if any(unquote(p) in hidden for p in request.path.split("/")):
+        return True
+    if any(request.args.get(k) in hidden for k in _SCOPE_FIELDS):
+        return True
+    if request.method in ("POST", "PUT", "DELETE"):
+        body = request.get_json(silent=True)
+        if isinstance(body, dict) and any(isinstance(body.get(k), str) and body.get(k) in hidden for k in _SCOPE_FIELDS):
+            return True
+    return False
+
+
+def _strip_hidden(v, hidden):
+    if isinstance(v, list):
+        out = []
+        for x in v:
+            if isinstance(x, dict) and any(isinstance(x.get(k), str) and x.get(k) in hidden for k in _SCOPE_FIELDS):
+                continue
+            if isinstance(x, str) and x in hidden:
+                continue
+            out.append(_strip_hidden(x, hidden))
+        return out
+    if isinstance(v, dict):
+        return {k: _strip_hidden(x, hidden) for k, x in v.items() if k not in hidden}
+    return v
+
+
+@app.after_request
+def scope_filter(response):
+    sc = getattr(g, "_mscope", None)
+    if (not sc or not request.path.startswith("/api/") or request.path in _SCOPE_SKIP
+            or response.mimetype != "application/json" or response.status_code >= 400 or response.direct_passthrough):
+        return response
+    data = response.get_json(silent=True)
+    if data is not None:
+        response.set_data(json.dumps(_strip_hidden(data, sc[1]), ensure_ascii=False))
+    return response
 
 
 def _page_of(path):
@@ -292,7 +382,7 @@ _AUDIT_RULES = [
     ("POST", re.compile(r"^/api/logs/unack$"), "log.unack", ("web",)),
     ("POST", re.compile(r"^/api/logs/ack-fp$"), "log.ack_fp", ("fp", "hours", "web", "note")),
     ("POST", re.compile(r"^/api/logs/unack-fp$"), "log.unack_fp", ("fp",)),
-    ("POST", re.compile(r"^/api/users$"), "user.add", ("username", "role", "email", "access")),
+    ("POST", re.compile(r"^/api/users$"), "user.add", ("username", "role", "email", "access", "scope")),
     ("PUT", re.compile(r"^/api/retention$"), "settings.retention",
      ("log_retention", "incident_retention", "system_history_retention")),
     ("PUT", re.compile(r"^/api/alert-settings$"), "settings.alerts",
@@ -308,7 +398,7 @@ _AUDIT_RULES = [
     ("POST", re.compile(r"^/api/apps/bulk$"), "apps.bulk_add", ("web", "ports")),
     ("POST", re.compile(r"^/api/alert-rules/test$"), "settings.alert_rules_test", ("name",)),
     ("POST", re.compile(r"^/api/notify-settings/summary-now$"), "settings.notify_summary_now", ()),
-    ("PUT", re.compile(r"^/api/users/(?P<t>[^/]+)$"), "user.update", ("role", "email", "display_name", "access", "ms365")),
+    ("PUT", re.compile(r"^/api/users/(?P<t>[^/]+)$"), "user.update", ("role", "email", "display_name", "access", "scope", "ms365")),
     ("PUT", re.compile(r"^/api/ms365$"), "ms365.update", ("enabled", "tenant_id", "client_id", "redirect_uri")),
     ("DELETE", re.compile(r"^/api/users/(?P<t>[^/]+)$"), "user.delete", ()),
 ]
@@ -465,7 +555,23 @@ def users_list():
                     "roles": list(users_service.ROLES),
                     "pages": {"central": [{"key": k, "label": l} for k, l, _ in users_service.CENTRAL_PAGES],
                               "deploy": [{"key": k, "label": l, "admin": a} for k, l, a in users_service.DEPLOY_PAGES]},
-                    "defaults": {"central": list(users_service.DEFAULT_CENTRAL), "deploy": []}})
+                    "defaults": {"central": list(users_service.DEFAULT_CENTRAL), "deploy": []},
+                    "machines": _machine_catalog()})
+
+
+def _machine_catalog():
+    """เครื่องทั้งหมด + กลุ่ม (รวมกลุ่มแม่) ให้เลือกใน User Management > เครื่องที่เห็น"""
+    try:
+        ts = targets_service.list_targets()
+    except (OSError, YAMLError):
+        ts = []
+    machines = sorted(({"name": t["name"], "group": t.get("group") or "", "type": t.get("type") or "ssh"}
+                       for t in ts if t.get("name")), key=lambda x: (x["group"].lower(), x["name"].lower()))
+    groups = set()
+    for m in machines:
+        parts = [p for p in m["group"].split("/") if p]
+        groups.update("/".join(parts[:i]) for i in range(1, len(parts) + 1))
+    return {"list": machines, "groups": sorted(groups, key=str.lower)}
 
 
 @app.post("/api/users")
@@ -487,7 +593,7 @@ def users_update(name):
     if name == session.get("username") and body.get("role") not in (None, "admin"):
         return jsonify({"error": "validation", "fields": {"role": "ลดสิทธิ์ตัวเองไม่ได้"}}), 400
     try:
-        user = users_service.update_user(name, {k: body[k] for k in ("role", "password", "email", "display_name", "access", "ms365")
+        user = users_service.update_user(name, {k: body[k] for k in ("role", "password", "email", "display_name", "access", "scope", "ms365")
                                                 if k in body})
     except UserError as e:
         return _user_error(e)
@@ -1171,7 +1277,17 @@ def host_detail(web, kind):
 @app.get("/api/overview")
 def overview():
     """ตาราง Server Status ด้านบนของ dashboard (ดู overview_service.py)"""
-    return jsonify(get_overview())
+    data = get_overview()
+    sc = _machine_scope()
+    if sc:                                         # เครื่องที่เห็น: ตัวเลขรวม / กลุ่ม นับเฉพาะเครื่องที่เห็น
+        import overview_service
+        servers = [x for x in data.get("servers", []) if x.get("web") in sc[0]]
+        groups = {}
+        for x in servers:
+            groups.setdefault((x.get("group") or "").split("/")[0] or "(no group)", []).append(x)
+        data = {**data, **overview_service._counts(servers), "servers": servers,
+                "groups": [{"group": k, **overview_service._counts(v)} for k, v in sorted(groups.items())]}
+    return jsonify(data)
 
 
 _LIVE_CACHE = {}        # web -> (หมดอายุเมื่อ, status, data)
@@ -1557,7 +1673,8 @@ def events():
 @app.get("/api/events/summary")
 def events_summary():
     """ตัวเลขบนป้าย: sensor แต่ละสถานะ + จำนวน log ใหม่กว่าเวลาที่ผู้ใช้เปิดดูล่าสุด (browser ส่งมา)"""
-    out = {"sensors": sensors_service.summary(),
+    sc = _machine_scope()
+    out = {"sensors": sensors_service.summary(sc[0] if sc else None),
            "new_system": audit_service.count_since("system", _float_arg("since_system") or 0)}
     if role_at_least(getattr(g, "role", None), "admin"):
         out["new_activity"] = audit_service.count_since("activity", _float_arg("since_activity") or 0)
@@ -1911,7 +2028,9 @@ def deploy_sso():
 
 
 def _deploy_profile_json(prof):
-    return jsonify({"user": prof})
+    """+ machines: ชื่อเครื่องที่เห็นใน Deploy Manager (None = ทุกเครื่อง)"""
+    sc = _machine_scope(prof["username"], prof["role"])
+    return jsonify({"user": {**prof, "machines": sc[2] if sc else None}})
 
 
 @app.post("/api/internal/sso-redeem")

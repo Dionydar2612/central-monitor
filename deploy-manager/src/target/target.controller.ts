@@ -11,7 +11,7 @@ export class TargetController {
 
   @Get()
   findAll(@CurrentUser() user: any) {
-    return this.targetService.findAll(user?.sub);
+    return this.targetService.findAll(user?.sub, user?.role === 'ADMIN' ? null : user?.machines);
   }
 
   // ที่อยู่ Central Monitor (ลิงก์ "เปิดใน Central")
