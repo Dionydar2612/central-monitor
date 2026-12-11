@@ -11,6 +11,14 @@ export interface Target {
   source?: 'manual' | 'central';
   inCentral?: boolean | null;
   centralGroup?: string | null;
+  // ผู้ใช้คนนี้เข้าเครื่องด้วย user / key อะไร (ตั้งที่ My SSH Keys)
+  myAccess?: {
+    loginAs: string;
+    key: 'own' | 'central' | 'user' | 'none';
+    owner: string | null;
+    fingerprint: string | null;
+    custom: boolean;
+  } | null;
 }
 
 /* เครื่องที่เลือกล่าสุด ใช้ร่วมกันทุกหน้า (และลิงก์ Deploy ↗ จาก Central: #host=<ชื่อ>) */

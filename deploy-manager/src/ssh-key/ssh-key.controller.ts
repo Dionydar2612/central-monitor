@@ -63,12 +63,6 @@ export class SshKeyController {
     return this.sshKeyService.setChoice(user, Number(targetId), dto.source, dto.userId ?? null, dto.remoteUser ?? null);
   }
 
-  // user บนเครื่องปลายทาง (ให้เลือก) · ต่อไม่ได้ -> พิมพ์เอง
-  @Get('remote-users/:targetId')
-  remoteUsers(@CurrentUser() user: any, @Param('targetId') targetId: string) {
-    return this.sshKeyService.remoteUsers(user.sub, Number(targetId));
-  }
-
   @Roles('ADMIN')
   @Get()
   listAll() {

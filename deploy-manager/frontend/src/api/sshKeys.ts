@@ -73,17 +73,3 @@ export function setKeyChoice(targetId: number, source: KeySource, userId?: numbe
     body: JSON.stringify({ source, userId: userId ?? undefined, remoteUser: remoteUser ?? '' }),
   });
 }
-
-// user บนเครื่องปลายทาง (อ่านผ่าน SSH ด้วย key / user ที่ใช้อยู่)
-export interface RemoteUsers {
-  target: string;
-  host: string;
-  loginAs: string;
-  me: string | null;
-  defaultUser: string;
-  users: { name: string; uid: number; home: string; shell: string; groups: string[] }[];
-}
-
-export function getRemoteUsers(targetId: number): Promise<RemoteUsers> {
-  return apiFetch(`/ssh-keys/remote-users/${targetId}`);
-}

@@ -72,16 +72,19 @@ export class TargetService {
 
   // รายการเครื่อง + ซิงก์จาก Central ถ้าเกิน 1 นาทีแล้ว
   // inCentral: true / false = ยังอยู่ใน Central ไหม (เฉพาะเครื่องที่มาจาก Central) · null = ไม่ทราบ
-  async findAll() {
+  // myAccess: ผู้ใช้คนนี้เข้าเครื่องด้วย user / key อะไร (My SSH Keys) -> แสดงในหน้า Hosts
+  async findAll(userId?: number) {
     if (Date.now() - this.state.at > SYNC_MAX_AGE_MS) {
       await this.sync().catch(() => undefined);
     }
     const rows = await this.prisma.target.findMany({ orderBy: { name: 'asc' } });
     const names = this.state.names;
+    const mine = userId ? await this.sshKeyService.summaryForUser(userId, rows).catch(() => ({}) as Record<number, never>) : {};
     return rows.map((t) => ({
       ...t,
       inCentral: t.source === 'central' && names ? names.includes(t.name) : null,
       centralGroup: this.central.get(t.name)?.group ?? null,
+      myAccess: (mine as Record<number, unknown>)[t.id] ?? null,
     }));
   }
 

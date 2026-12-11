@@ -4,7 +4,6 @@ import * as fs from 'fs';
 import * as sshpk from 'sshpk';
 import { PrismaService } from '../prisma/prisma.service';
 import { CentralClientService } from '../auth/central-client.service';
-import { SshExecService } from '../terminal/ssh-exec.service';
 
 // user บนเครื่องปลายทาง (ชื่อแบบ Linux)
 const REMOTE_USER_RE = /^[a-z_][a-z0-9_.-]{0,31}\$?$/i;
@@ -51,7 +50,6 @@ export class SshKeyService {
   constructor(
     private prisma: PrismaService,
     private central: CentralClientService,
-    private sshExec: SshExecService,
   ) {}
 
   // user ที่ใช้ login เครื่องปลายทาง: ที่ผู้ใช้เลือกเอง > ของ key ที่ใช้อยู่ > ของเครื่อง (Central / Hosts)
@@ -62,42 +60,44 @@ export class SshKeyService {
     return rec?.remoteUser || fallback;
   }
 
-  // รายชื่อ user บนเครื่องปลายทาง (getent passwd ผ่าน SSH ด้วย key / user ที่ใช้อยู่) ให้เลือกแทนการพิมพ์เอง
-  //   แสดง root + uid >= 1000 ที่ shell login ได้ + user ที่ login อยู่ · บอกกลุ่ม sudo / wheel / docker
-  async remoteUsers(userId: number, targetId: number) {
-    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
-    if (!target) throw new NotFoundException('Target machine not found');
-    const loginAs = await this.getRemoteUserForUserAndTarget(userId, targetId, target.sshUsername);
-    const privateKey = await this.getDecryptedPrivateKeyForUserAndTarget(userId, targetId);
-    const r = await this.sshExec.exec({
-      host: target.host,
-      port: target.port,
-      username: loginAs,
-      privateKey,
-      command: 'echo "CM_ME=$(id -un)"; getent passwd 2>/dev/null || cat /etc/passwd; echo CM_GROUPS; getent group sudo wheel docker admin 2>/dev/null',
-      timeoutMs: 15000,
-    }).catch((e: Error) => {
-      throw new BadRequestException(`เชื่อมต่อ ${loginAs}@${target.host} ไม่ได้: ${e.message} (พิมพ์ชื่อ user เองได้)`);
+  // หน้า Hosts: ผู้ใช้คนนี้เข้าแต่ละเครื่องด้วย user / key อะไร (ตามที่ตั้งใน My SSH Keys)
+  async summaryForUser(userId: number, targets: { id: number; sshUsername: string }[]) {
+    const [choices, own] = await Promise.all([
+      this.prisma.sshKeyChoice.findMany({ where: { userId } }),
+      this.prisma.sshKey.findMany({ where: { userId }, select: { targetId: true, fingerprint: true, remoteUser: true } }),
+    ]);
+    const others = await this.prisma.sshKey.findMany({
+      where: { OR: choices.filter((c) => c.source === 'user' && c.sourceUserId).map((c) => ({ userId: c.sourceUserId!, targetId: c.targetId })) },
+      select: { userId: true, targetId: true, fingerprint: true, remoteUser: true, user: { select: { centralUsername: true, displayName: true, email: true } } },
     });
-    if (r.code !== 0 && !r.stdout.includes('CM_GROUPS')) {
-      throw new BadRequestException(`อ่านรายชื่อ user ไม่ได้: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
+    const central = this.centralKeyInfo();
+    const out: Record<number, { loginAs: string; key: string; owner: string | null; fingerprint: string | null; custom: boolean }> = {};
+    for (const t of targets) {
+      const c = choices.find((x) => x.targetId === t.id);
+      const mine = own.find((k) => k.targetId === t.id);
+      const other = c?.source === 'user' ? others.find((k) => k.targetId === t.id && k.userId === c.sourceUserId) : undefined;
+      let key = 'none';
+      let rec: { fingerprint: string; remoteUser: string | null } | undefined;
+      let owner: string | null = null;
+      if (other) {
+        key = 'user';
+        rec = other;
+        owner = other.user.centralUsername || other.user.displayName || other.user.email;
+      } else if (c?.source !== 'central' && mine) {
+        key = 'own';
+        rec = mine;
+      } else if (central.enabled) {
+        key = 'central';
+      }
+      out[t.id] = {
+        loginAs: c?.remoteUser || rec?.remoteUser || t.sshUsername,
+        key,
+        owner,
+        fingerprint: rec?.fingerprint ?? (key === 'central' ? central.fingerprint ?? null : null),
+        custom: !!(c?.remoteUser || rec?.remoteUser),
+      };
     }
-    const [passwdPart, groupPart = ''] = r.stdout.split('CM_GROUPS');
-    const me = /CM_ME=(\S+)/.exec(passwdPart)?.[1] ?? null;
-    const groups: Record<string, string[]> = {};
-    for (const line of groupPart.split('\n')) {
-      const [g, , , members] = line.trim().split(':');
-      if (!g) continue;
-      for (const m of (members || '').split(',').filter(Boolean)) (groups[m] ??= []).push(g);
-    }
-    const users = passwdPart
-      .split('\n')
-      .map((l) => l.trim().split(':'))
-      .filter((f) => f.length >= 7)
-      .map(([name, , uid, , , home, shell]) => ({ name, uid: Number(uid), home, shell, groups: groups[name] ?? [] }))
-      .filter((u) => u.name === me || u.uid === 0 || (u.uid >= 1000 && u.uid < 65534 && !/(nologin|false|sync)$/.test(u.shell)))
-      .sort((a, b) => a.uid - b.uid);
-    return { target: target.name, host: target.host, loginAs, me, defaultUser: target.sshUsername, users };
+    return out;
   }
 
   // ---------------------------------------------------------------

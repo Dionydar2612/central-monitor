@@ -10,8 +10,8 @@ export class TargetController {
   constructor(private targetService: TargetService) {}
 
   @Get()
-  findAll() {
-    return this.targetService.findAll();
+  findAll(@CurrentUser() user: any) {
+    return this.targetService.findAll(user?.sub);
   }
 
   // ที่อยู่ Central Monitor (ลิงก์ "เปิดใน Central")

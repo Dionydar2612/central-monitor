@@ -217,7 +217,8 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
             <tr>
               <th>Name</th>
               <th>Host</th>
-              <th>SSH User</th>
+              <th>Login เป็น</th>
+              <th>SSH Key</th>
               <th>Compose file</th>
               <th></th>
             </tr>
@@ -225,7 +226,7 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
           <tbody>
             {targets.length === 0 && (
               <tr>
-                <td colSpan={5} style={{ color: 'var(--mut)', textAlign: 'center' }}>
+                <td colSpan={6} style={{ color: 'var(--mut)', textAlign: 'center' }}>
                   ยังไม่มีเครื่อง · เครื่อง Linux ใน Central Monitor จะขึ้นที่นี่เอง
                 </td>
               </tr>
@@ -246,7 +247,24 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
                   {t.host}
                   {t.port !== 22 && <span style={{ color: 'var(--mut)' }}>:{t.port}</span>}
                 </td>
-                <td>{t.sshUsername}</td>
+                <td style={{ fontFamily: 'monospace' }}>
+                  {t.myAccess?.loginAs ?? t.sshUsername}
+                  {t.myAccess?.custom && t.myAccess.loginAs !== t.sshUsername && (
+                    <div style={{ fontSize: 12, color: 'var(--mut)', fontFamily: 'inherit' }}>เครื่อง: {t.sshUsername}</div>
+                  )}
+                </td>
+                <td style={{ fontSize: 13 }}>
+                  {!t.myAccess || t.myAccess.key === 'none' ? (
+                    <span style={{ color: '#c27c00' }}>ยังไม่มี</span>
+                  ) : (
+                    <>
+                      {t.myAccess.key === 'own' ? 'ของฉัน' : t.myAccess.key === 'central' ? 'Central Monitor' : `ของ ${t.myAccess.owner}`}
+                      {t.myAccess.fingerprint && (
+                        <div style={{ fontSize: 11.5, color: 'var(--mut)', fontFamily: 'monospace' }}>{t.myAccess.fingerprint.slice(0, 26)}…</div>
+                      )}
+                    </>
+                  )}
+                </td>
                 <td style={{ fontFamily: 'monospace', fontSize: 13 }}>
                   {editingId === t.id ? (
                     <div style={{ display: 'flex', gap: 6 }}>

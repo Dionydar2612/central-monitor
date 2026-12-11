@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { fetchTargets, pickTarget, rememberTarget } from '../api/targets';
 import type { Target } from '../api/targets';
-import { deleteOwnKeyForTarget, getCentralKeyInfo, getKeySources, getRemoteUsers, listKeyChoices, listOwnKeys, setKeyChoice, submitOwnKeyForTarget } from '../api/sshKeys';
-import type { KeyChoice, KeySources, OwnSshKeySummary, RemoteUsers, SudoMode } from '../api/sshKeys';
+import { deleteOwnKeyForTarget, getCentralKeyInfo, getKeySources, listKeyChoices, listOwnKeys, setKeyChoice, submitOwnKeyForTarget } from '../api/sshKeys';
+import type { KeyChoice, KeySources, OwnSshKeySummary, SudoMode } from '../api/sshKeys';
 
 export default function SshKeyManagement() {
   const [targets, setTargets] = useState<Target[]>([]);
@@ -20,9 +20,6 @@ export default function SshKeyManagement() {
   const [centralKey, setCentralKey] = useState<{ enabled: boolean; fingerprint?: string }>({ enabled: false });
   const [choices, setChoices] = useState<KeyChoice[]>([]);
   const [sources, setSources] = useState<KeySources | null>(null);
-  const [remote, setRemote] = useState<RemoteUsers | null>(null);
-  const [remoteErr, setRemoteErr] = useState('');
-  const [remoteLoading, setRemoteLoading] = useState(false);
   const [loginUser, setLoginUser] = useState('');
   const [keyUser, setKeyUser] = useState('');
 
@@ -58,22 +55,6 @@ export default function SshKeyManagement() {
         .catch(() => undefined);
   }, [selectedTargetId, keys]);
 
-  // user ที่มีบนเครื่องปลายทาง: อ่านอัตโนมัติเมื่อเลือกเครื่อง (ต่อไม่ได้ -> พิมพ์เอง)
-  function loadRemoteUsers() {
-    if (selectedTargetId == null) return;
-    setRemote(null);
-    setRemoteErr('');
-    setRemoteLoading(true);
-    getRemoteUsers(selectedTargetId)
-      .then(setRemote)
-      .catch((e) => setRemoteErr(e instanceof Error ? e.message : String(e)))
-      .finally(() => setRemoteLoading(false));
-  }
-  useEffect(() => {
-    loadRemoteUsers();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedTargetId]);
-
   async function saveLoginUser(value: string) {
     if (selectedTargetId == null || !sources) return;
     setError(null);
@@ -82,14 +63,12 @@ export default function SshKeyManagement() {
       setSources(s);
       setLoginUser(s.choice.remoteUser ?? '');
       setChoices(await listKeyChoices());
-      loadRemoteUsers();
+      load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to change user');
     }
   }
 
-  const userLabel = (u: RemoteUsers['users'][number]) =>
-    `${u.name} (uid ${u.uid}${u.groups.length ? ` · ${u.groups.join(', ')}` : ''})`;
 
   async function changeSource(value: string) {
     if (selectedTargetId == null) return;
@@ -98,7 +77,7 @@ export default function SshKeyManagement() {
     try {
       setSources(await setKeyChoice(selectedTargetId, source as 'own' | 'central' | 'user', uid ? Number(uid) : undefined, loginUser || null));
       setChoices(await listKeyChoices());
-      loadRemoteUsers();
+      load();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to change key');
     }
@@ -207,10 +186,7 @@ export default function SshKeyManagement() {
                     ))}
                   </td>
                   <td style={{ padding: 8, fontFamily: 'monospace' }}>
-                    {(() => {
-                      const c = choices.find((x) => x.targetId === t.id);
-                      return c?.remoteUser || (c?.source !== 'central' && c?.source !== 'user' ? key?.remoteUser : null) || t.sshUsername;
-                    })()}
+                    {t.myAccess?.loginAs ?? t.sshUsername}
                   </td>
                   <td style={{ padding: 8 }}>{key ? key.sudoMode : '-'}</td>
                 </tr>
@@ -248,7 +224,6 @@ export default function SshKeyManagement() {
               <label>
                 Login เป็น user
                 <input
-                  list="dm-remote-users"
                   value={loginUser}
                   placeholder={`ตาม key / เครื่อง (${sources.loginAs})`}
                   onChange={(e) => setLoginUser(e.target.value)}
@@ -264,38 +239,6 @@ export default function SshKeyManagement() {
                   </button>
                 )}
               </label>
-              <div className="dm-rusers">
-                <b>user บนเครื่อง {remote ? `(${remote.host})` : ''}</b>{' '}
-                <button type="button" className="linkbtn" onClick={loadRemoteUsers} disabled={remoteLoading}>
-                  {remoteLoading ? 'กำลังอ่าน...' : 'อ่านใหม่'}
-                </button>
-                {remoteErr && <div style={{ color: '#e5484d' }}>{remoteErr}</div>}
-                {remote && (
-                  <div className="dm-ruser-list">
-                    {remote.users.map((u) => (
-                      <button
-                        type="button"
-                        key={u.name}
-                        className={`dm-ruser${u.name === sources.loginAs ? ' on' : ''}`}
-                        title={`${u.home} · ${u.shell}`}
-                        onClick={() => setLoginUser(u.name)}
-                      >
-                        {u.name}
-                        <small>
-                          uid {u.uid}
-                          {u.groups.length ? ` · ${u.groups.join(', ')}` : ''}
-                          {u.name === remote.me ? ' · login อยู่' : ''}
-                        </small>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-              <datalist id="dm-remote-users">
-                {remote?.users.map((u) => (
-                  <option key={u.name} value={u.name} label={userLabel(u)} />
-                ))}
-              </datalist>
               <small>
                 login เป็น: <b>{sources.loginAs}</b> · ตอนนี้ใช้:{' '}
                 {sources.using.source === 'central'
@@ -343,7 +286,6 @@ export default function SshKeyManagement() {
             <div style={{ marginBottom: 12 }}>
               <label style={{ display: 'block', marginBottom: 4 }}>User บนเครื่องที่ key นี้ใช้ login</label>
               <input
-                list="dm-remote-users"
                 value={keyUser}
                 onChange={(e) => setKeyUser(e.target.value)}
                 placeholder={`ว่าง = ตามเครื่อง (${sources?.defaultUser ?? ''})`}
