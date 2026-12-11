@@ -35,6 +35,10 @@ Settings > **User Management** (`/users` · admin เท่านั้น) เ�
 
 - **My SSH Keys**: ทุกเครื่องเลือกได้ว่า "ใช้ key ของ" = ของฉัน / Central Monitor / ผู้ใช้คนอื่นที่มี key ของเครื่องนั้น
   (ใช้ทั้ง sudo ของเจ้าของ key) · บันทึกใน Activity log ของ Central (`deploy.sshkey.choose`)
+  - **Login เป็น user**: เลือกได้ทุกกรณี (key ของฉัน / Central / ผู้ใช้อื่น) · ระบบอ่านรายชื่อ user บนเครื่องผ่าน SSH ให้อัตโนมัติ
+    (root + uid ≥ 1000 ที่ login ได้ + กลุ่ม sudo / wheel / docker) คลิกเลือก หรือพิมพ์ชื่อเอง (อ่านไม่ได้ก็พิมพ์ได้)
+  - ลำดับที่ใช้: user ที่เลือกในหน้านี้ > user ของ key (ตั้งตอนใส่ key) > user ของเครื่องจาก Central / Hosts
+  - ตาราง My SSH Keys มีคอลัมน์ **Login เป็น** ของแต่ละเครื่อง
 - **Config Files**: เครื่องมาจาก Central (Hosts) · ปุ่ม **ดึงจาก compose** (อัตโนมัติเมื่อยังว่าง) อ่าน `docker compose config`
   ของ compose ที่เลือกในหน้า Hosts -> ทุก service: ไฟล์ compose + `.env` ของโปรเจกต์ + `env_file` + ไฟล์ config ที่ bind mount (เพิ่มเฉพาะที่ยังไม่มี)
 - **Log Folders**: ปุ่ม **เลือกโฟลเดอร์...** เปิดโฟลเดอร์บนเครื่องผ่าน SSH (key ตามที่เลือกใน My SSH Keys) คลิกเข้าโฟลเดอร์ / พิมพ์ path เอง /

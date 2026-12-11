@@ -86,7 +86,7 @@ export class DockerImageService {
     return {
       host: target.host,
       port: target.port,
-      username: target.sshUsername,
+      username: await this.sshKeyService.getRemoteUserForUserAndTarget(userId, targetId, target.sshUsername),
       privateKey,
       sudoPrefix,
       sudoPassword: sudoPassword ?? undefined,

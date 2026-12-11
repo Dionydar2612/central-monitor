@@ -65,7 +65,7 @@ export class TerminalController {
     const result = await this.sshExecService.exec({
       host: target.host,
       port: target.port,
-      username: target.sshUsername,
+      username: await this.sshKeyService.getRemoteUserForUserAndTarget(user.sub, target.id, target.sshUsername),
       privateKey,
       command: `${sudoPrefix}${baseCommand}`,
       sudoPassword: sudoPassword ?? undefined,

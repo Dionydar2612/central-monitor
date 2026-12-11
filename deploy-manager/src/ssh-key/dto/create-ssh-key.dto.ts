@@ -1,4 +1,4 @@
-import { IsIn, IsInt, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, Matches, MinLength } from 'class-validator';
 
 export class CreateSshKeyDto {
   @IsString()
@@ -16,6 +16,11 @@ export class CreateSshKeyDto {
   @IsOptional()
   @IsString()
   sudoPassword?: string;
+
+  // user บนเครื่องปลายทางที่ key นี้ login (ว่าง = ตามเครื่อง)
+  @IsOptional()
+  @Matches(/^$|^[a-z_][a-z0-9_.-]{0,31}\$?$/i)
+  remoteUser?: string;
 }
 
 // My SSH Keys: ใช้ key ของใครกับเครื่องนี้
@@ -26,4 +31,8 @@ export class KeyChoiceDto {
   @IsOptional()
   @IsInt()
   userId?: number;
+
+  @IsOptional()
+  @Matches(/^$|^[a-z_][a-z0-9_.-]{0,31}\$?$/i)
+  remoteUser?: string;
 }

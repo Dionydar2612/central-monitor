@@ -4,6 +4,16 @@ import * as fs from 'fs';
 import * as sshpk from 'sshpk';
 import { PrismaService } from '../prisma/prisma.service';
 import { CentralClientService } from '../auth/central-client.service';
+import { SshExecService } from '../terminal/ssh-exec.service';
+
+// user บนเครื่องปลายทาง (ชื่อแบบ Linux)
+const REMOTE_USER_RE = /^[a-z_][a-z0-9_.-]{0,31}\$?$/i;
+function cleanRemoteUser(v?: string | null): string | null {
+  const u = (v ?? '').trim();
+  if (!u) return null;
+  if (!REMOTE_USER_RE.test(u)) throw new BadRequestException(`ชื่อ user บนเครื่องไม่ถูกต้อง: ${u}`);
+  return u;
+}
 
 const ALGORITHM = 'aes-256-gcm';
 const VALID_SUDO_MODES = ['none', 'nopasswd', 'password'];
@@ -41,7 +51,54 @@ export class SshKeyService {
   constructor(
     private prisma: PrismaService,
     private central: CentralClientService,
+    private sshExec: SshExecService,
   ) {}
+
+  // user ที่ใช้ login เครื่องปลายทาง: ที่ผู้ใช้เลือกเอง > ของ key ที่ใช้อยู่ > ของเครื่อง (Central / Hosts)
+  async getRemoteUserForUserAndTarget(userId: number, targetId: number, fallback: string): Promise<string> {
+    const choice = await this.prisma.sshKeyChoice.findUnique({ where: { userId_targetId: { userId, targetId } } });
+    if (choice?.remoteUser) return choice.remoteUser;
+    const rec = await this.effectiveRecord(userId, targetId);
+    return rec?.remoteUser || fallback;
+  }
+
+  // รายชื่อ user บนเครื่องปลายทาง (getent passwd ผ่าน SSH ด้วย key / user ที่ใช้อยู่) ให้เลือกแทนการพิมพ์เอง
+  //   แสดง root + uid >= 1000 ที่ shell login ได้ + user ที่ login อยู่ · บอกกลุ่ม sudo / wheel / docker
+  async remoteUsers(userId: number, targetId: number) {
+    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
+    if (!target) throw new NotFoundException('Target machine not found');
+    const loginAs = await this.getRemoteUserForUserAndTarget(userId, targetId, target.sshUsername);
+    const privateKey = await this.getDecryptedPrivateKeyForUserAndTarget(userId, targetId);
+    const r = await this.sshExec.exec({
+      host: target.host,
+      port: target.port,
+      username: loginAs,
+      privateKey,
+      command: 'echo "CM_ME=$(id -un)"; getent passwd 2>/dev/null || cat /etc/passwd; echo CM_GROUPS; getent group sudo wheel docker admin 2>/dev/null',
+      timeoutMs: 15000,
+    }).catch((e: Error) => {
+      throw new BadRequestException(`เชื่อมต่อ ${loginAs}@${target.host} ไม่ได้: ${e.message} (พิมพ์ชื่อ user เองได้)`);
+    });
+    if (r.code !== 0 && !r.stdout.includes('CM_GROUPS')) {
+      throw new BadRequestException(`อ่านรายชื่อ user ไม่ได้: ${(r.stderr || r.stdout).trim().slice(0, 300)}`);
+    }
+    const [passwdPart, groupPart = ''] = r.stdout.split('CM_GROUPS');
+    const me = /CM_ME=(\S+)/.exec(passwdPart)?.[1] ?? null;
+    const groups: Record<string, string[]> = {};
+    for (const line of groupPart.split('\n')) {
+      const [g, , , members] = line.trim().split(':');
+      if (!g) continue;
+      for (const m of (members || '').split(',').filter(Boolean)) (groups[m] ??= []).push(g);
+    }
+    const users = passwdPart
+      .split('\n')
+      .map((l) => l.trim().split(':'))
+      .filter((f) => f.length >= 7)
+      .map(([name, , uid, , , home, shell]) => ({ name, uid: Number(uid), home, shell, groups: groups[name] ?? [] }))
+      .filter((u) => u.name === me || u.uid === 0 || (u.uid >= 1000 && u.uid < 65534 && !/(nologin|false|sync)$/.test(u.shell)))
+      .sort((a, b) => a.uid - b.uid);
+    return { target: target.name, host: target.host, loginAs, me, defaultUser: target.sshUsername, users };
+  }
 
   // ---------------------------------------------------------------
   // เลือก key ที่ใช้กับแต่ละเครื่อง (My SSH Keys): ของตัวเอง / ของผู้ใช้คนอื่น / ของ Central Monitor
@@ -66,7 +123,7 @@ export class SshKeyService {
     if (!target) throw new NotFoundException('Target machine not found');
     const keys = await this.prisma.sshKey.findMany({
       where: { targetId },
-      select: { userId: true, fingerprint: true, sudoMode: true, updatedAt: true,
+      select: { userId: true, fingerprint: true, sudoMode: true, updatedAt: true, remoteUser: true,
                 user: { select: { email: true, displayName: true, centralUsername: true } } },
       orderBy: { userId: 'asc' },
     });
@@ -74,7 +131,11 @@ export class SshKeyService {
     const eff = await this.effectiveRecord(userId, targetId);
     return {
       targetId,
-      choice: choice ? { source: choice.source, userId: choice.sourceUserId } : { source: 'own', userId: null },
+      choice: choice
+        ? { source: choice.source, userId: choice.sourceUserId, remoteUser: choice.remoteUser }
+        : { source: 'own', userId: null, remoteUser: null },
+      defaultUser: target.sshUsername,
+      loginAs: choice?.remoteUser || eff?.remoteUser || target.sshUsername,
       using: eff ? { source: eff.userId === userId ? 'own' : 'user', userId: eff.userId, fingerprint: eff.fingerprint }
                  : { source: 'central', userId: null, fingerprint: this.centralKeyInfo().fingerprint ?? null },
       central: this.centralKeyInfo(),
@@ -84,6 +145,7 @@ export class SshKeyService {
         email: k.user.email,
         fingerprint: k.fingerprint,
         sudoMode: k.sudoMode,
+        remoteUser: k.remoteUser,
         updatedAt: k.updatedAt,
         mine: k.userId === userId,
       })),
@@ -98,11 +160,18 @@ export class SshKeyService {
       const u = users.find((x) => x.id === id);
       return u ? u.centralUsername || u.displayName || u.email : null;
     };
-    return rows.map((r) => ({ targetId: r.targetId, source: r.source, userId: r.sourceUserId, name: name(r.sourceUserId) }));
+    return rows.map((r) => ({ targetId: r.targetId, source: r.source, userId: r.sourceUserId, name: name(r.sourceUserId), remoteUser: r.remoteUser }));
   }
 
-  async setChoice(jwtUser: { sub: number; username?: string; email?: string }, targetId: number, source: string, sourceUserId?: number | null) {
+  async setChoice(
+    jwtUser: { sub: number; username?: string; email?: string },
+    targetId: number,
+    source: string,
+    sourceUserId?: number | null,
+    remoteUser?: string | null,
+  ) {
     const userId = jwtUser.sub;
+    const ru = cleanRemoteUser(remoteUser);
     const target = await this.prisma.target.findUnique({ where: { id: targetId } });
     if (!target) throw new NotFoundException('Target machine not found');
     if (!['own', 'central', 'user'].includes(source)) throw new BadRequestException('source ต้องเป็น own / central / user');
@@ -118,16 +187,23 @@ export class SshKeyService {
       if (sourceUserId === userId) source = 'own';
       else detail = `user ${rec.user.centralUsername || rec.user.email} (${rec.fingerprint})`;
     }
-    if (source === 'own') {
+    if (source === 'own' && !ru) {
       await this.prisma.sshKeyChoice.deleteMany({ where: { userId, targetId } });
     } else {
+      const data = { source, sourceUserId: source === 'user' ? sourceUserId : null, remoteUser: ru };
       await this.prisma.sshKeyChoice.upsert({
         where: { userId_targetId: { userId, targetId } },
-        update: { source, sourceUserId: source === 'user' ? sourceUserId : null },
-        create: { userId, targetId, source, sourceUserId: source === 'user' ? sourceUserId : null },
+        update: data,
+        create: { userId, targetId, ...data },
       });
     }
-    this.central.event({ user: jwtUser.username || jwtUser.email || '', action: 'sshkey.choose', ok: true, target: target.name, detail: `ใช้ key: ${detail}` });
+    this.central.event({
+      user: jwtUser.username || jwtUser.email || '',
+      action: 'sshkey.choose',
+      ok: true,
+      target: target.name,
+      detail: `ใช้ key: ${detail} · login เป็น: ${ru || 'ตาม key / เครื่อง'}`,
+    });
     return this.sourcesForTarget(userId, targetId);
   }
 
@@ -138,7 +214,9 @@ export class SshKeyService {
     passphrase?: string,
     sudoMode?: string,
     sudoPassword?: string,
+    remoteUser?: string,
   ) {
+    const ru = cleanRemoteUser(remoteUser);
     let parsedKey;
     try {
       parsedKey = sshpk.parsePrivateKey(privateKeyPem, 'auto', { passphrase });
@@ -178,6 +256,7 @@ export class SshKeyService {
         encryptedPrivateKey,
         sudoMode: mode,
         encryptedSudoPassword,
+        remoteUser: ru,
       },
       create: {
         userId,
@@ -187,6 +266,7 @@ export class SshKeyService {
         encryptedPrivateKey,
         sudoMode: mode,
         encryptedSudoPassword,
+        remoteUser: ru,
       },
       select: this.publicSelect(),
     });
@@ -289,6 +369,7 @@ export class SshKeyService {
       publicKey: true,
       fingerprint: true,
       sudoMode: true,
+      remoteUser: true,
       createdAt: true,
       updatedAt: true,
     };

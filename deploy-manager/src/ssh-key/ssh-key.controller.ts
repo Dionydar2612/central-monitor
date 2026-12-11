@@ -38,6 +38,7 @@ export class SshKeyController {
       dto.passphrase,
       dto.sudoMode,
       dto.sudoPassword,
+      dto.remoteUser,
     );
   }
 
@@ -59,7 +60,13 @@ export class SshKeyController {
 
   @Put('choice/:targetId')
   setChoice(@CurrentUser() user: any, @Param('targetId') targetId: string, @Body() dto: KeyChoiceDto) {
-    return this.sshKeyService.setChoice(user, Number(targetId), dto.source, dto.userId ?? null);
+    return this.sshKeyService.setChoice(user, Number(targetId), dto.source, dto.userId ?? null, dto.remoteUser ?? null);
+  }
+
+  // user บนเครื่องปลายทาง (ให้เลือก) · ต่อไม่ได้ -> พิมพ์เอง
+  @Get('remote-users/:targetId')
+  remoteUsers(@CurrentUser() user: any, @Param('targetId') targetId: string) {
+    return this.sshKeyService.remoteUsers(user.sub, Number(targetId));
   }
 
   @Roles('ADMIN')

@@ -234,7 +234,7 @@ export class TargetService {
       const r = await this.sshExec.exec({
         host: t.host,
         port: t.port,
-        username: t.sshUsername,
+        username: await this.sshKeyService.getRemoteUserForUserAndTarget(userId, t.id, t.sshUsername),
         privateKey,
         command: script,
         timeoutMs: 20000,

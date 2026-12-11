@@ -1,3 +1,9 @@
+# เพิ่มเติม (11 ธ.ค. 2026): My SSH Keys เลือก user บนเครื่องปลายทาง
+- อ่านรายชื่อ user บนเครื่องผ่าน SSH (uid / กลุ่ม sudo / docker) ให้คลิกเลือก หรือพิมพ์เอง · ใช้ได้ทุกกรณี (key ของฉัน / Central / ผู้ใช้อื่น)
+- ใส่ key ระบุ user ที่ key นั้น login ได้ · ทุกคำสั่ง (build / container / config / log / terminal / ตรวจเครื่อง) ใช้ user ที่เลือก
+
+---
+
 # ปรับ (11 ธ.ค. 2026): cm-update ถามก่อนทุกครั้งว่าจะทำชุดอัปเดต offline (cm-offline) ไหม
 - ถามตอนเริ่ม (ก่อน build) ตอบ y = ทำ · Enter / n = ไม่ทำ · ไม่ถาม: --with-export / --no-export · ไม่มีจอ (cron) = ไม่ทำ
 

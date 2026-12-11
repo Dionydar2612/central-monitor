@@ -392,6 +392,7 @@ export class ServiceConfigService {
       userId,
       targetId,
     );
-    return { host: target.host, port: target.port, username: target.sshUsername, privateKey, sudoPrefix, sudoPassword: sudoPassword ?? undefined };
+    const username = await this.sshKeyService.getRemoteUserForUserAndTarget(userId, targetId, target.sshUsername);
+    return { host: target.host, port: target.port, username, privateKey, sudoPrefix, sudoPassword: sudoPassword ?? undefined };
   }
 }
