@@ -10,7 +10,9 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { BuildService } from './build.service';
+import { Page } from '../auth/decorators/page.decorator';
 
+@Page('build')
 @Controller('builds')
 export class BuildController {
   constructor(private buildService: BuildService) {}

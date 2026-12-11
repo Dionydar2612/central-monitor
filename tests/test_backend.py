@@ -1284,6 +1284,81 @@ class Backend(unittest.TestCase):
             sa.HOST_ROOT, sa.MOUNT_ROOT, svc.HOST_ROOT, svc.MOUNT_ROOT, svc.DB_FILE = old
             svc._CACHE.clear()
 
+    def test_user_access_and_deploy_sso(self):
+        """User Management: สิทธิ์รายหน้า Central / Deploy Manager · MS365 · SSO ไป Deploy Manager · log การเข้าใช้"""
+        c = self.c
+        os.environ["DEPLOY_CENTRAL_TOKEN"] = "dm-token-test"
+        H = {"X-Central-Token": "dm-token-test"}
+        try:
+            self.assertEqual(self.login("admin", "rootpass"), 200)
+            d = c.get("/api/users").json
+            self.assertIn("ssh-key", [p["key"] for p in d["pages"]["deploy"]])
+            self.assertIn(c.get("/users").status_code, (200, 404))   # 404 = ไม่มีไฟล์หน้าเว็บในเทสต์ (ผ่านการตรวจสิทธิ์แล้ว)
+            r = c.post("/api/users", json={"username": "ann", "password": "password1", "role": "viewer", "email": "ann@example.com",
+                                           "display_name": "Ann", "access": {"central": ["events", "analytics"], "deploy": ["build", "ssh-key"]}})
+            self.assertEqual(r.status_code, 201, r.json)
+            self.assertEqual(r.json["access"], {"central": ["events", "analytics"], "deploy": ["build", "ssh-key"]})
+            bad = c.put("/api/users/ann", json={"access": {"deploy": ["nope"]}})
+            self.assertEqual(bad.status_code, 400)
+            self.assertEqual(c.put("/api/users/ann", json={"email": "bad"}).status_code, 400)
+            c.post("/api/users", json={"username": "bob", "password": "password1", "role": "operator"})
+            # MS365 (ย้ายมาจาก Deploy Manager): secret ไม่ส่งกลับ
+            self.assertEqual(c.put("/api/ms365", json={"enabled": True}).status_code, 400)
+            m = c.put("/api/ms365", json={"enabled": True, "tenant_id": "contoso.onmicrosoft.com",
+                                          "client_id": "11111111-2222-3333-4444-555555555555", "client_secret": "s3cret"}).json
+            self.assertEqual((m["enabled"], m["has_secret"]), (True, True))
+            self.assertNotIn("s3cret", json.dumps(c.get("/api/ms365").json))
+            self.assertTrue(c.put("/api/ms365", json={"enabled": True, "tenant_id": "contoso.onmicrosoft.com",
+                                                      "client_id": "11111111-2222-3333-4444-555555555555"}).json["has_secret"])
+            # ann: เข้าได้เฉพาะ events + analytics (แม้เป็น viewer)
+            self.assertEqual(self.login("ann", "password1"), 200)
+            me = c.get("/api/me").json
+            self.assertEqual((me["email"], me["access"]["central"]), ("ann@example.com", ["events", "analytics"]))
+            r = c.get("/")
+            self.assertEqual((r.status_code, r.headers["Location"].endswith("/events")), (302, True))
+            self.assertIn(c.get("/events").status_code, (200, 404))   # 404 = ไม่มีไฟล์หน้าเว็บในเทสต์ (ผ่านการตรวจสิทธิ์แล้ว)
+            self.assertIn(c.get("/analytics").status_code, (200, 404))   # 404 = ไม่มีไฟล์หน้าเว็บในเทสต์ (ผ่านการตรวจสิทธิ์แล้ว)
+            self.assertEqual(c.get("/api/analytics/periods").status_code, 200)
+            self.assertEqual(c.get("/apps").status_code, 302)
+            self.assertEqual(c.get("/users").status_code, 302)
+            self.assertTrue(c.get("/api/links").json["deploy_manager"]["allowed"])
+            r = c.get("/deploy/sso?host=web1")
+            self.assertEqual(r.status_code, 302)
+            loc = r.headers["Location"]
+            self.assertIn(":8091/#sso=", loc)
+            self.assertTrue(loc.endswith("&host=web1"))
+            ticket = loc.split("#sso=", 1)[1].split("&", 1)[0]
+            self.assertEqual(c.post("/api/internal/sso-redeem", json={"ticket": ticket}).status_code, 403)   # ไม่มี token
+            u = c.post("/api/internal/sso-redeem", json={"ticket": ticket}, headers=H)
+            self.assertEqual(u.status_code, 200)
+            self.assertEqual((u.json["user"]["username"], u.json["user"]["access"]["deploy"]), ("ann", ["build", "ssh-key"]))
+            self.assertEqual(c.post("/api/internal/sso-redeem", json={"ticket": ticket}, headers=H).status_code, 401)  # ใช้ซ้ำไม่ได้
+            self.assertEqual(c.post("/api/internal/sso-redeem", json={"ticket": ticket[:-2] + "00"}, headers=H).status_code, 401)
+            # bob (operator ไม่มีสิทธิ์ Deploy Manager): หน้า Central ปกติ แต่ SSO / login DM ไม่ได้
+            self.assertEqual(self.login("bob", "password1"), 200)
+            self.assertIn(c.get("/").status_code, (200, 404))   # 404 = ไม่มีไฟล์หน้าเว็บในเทสต์ (ผ่านการตรวจสิทธิ์แล้ว)
+            self.assertEqual(c.get("/analytics").status_code, 302)
+            self.assertFalse(c.get("/api/links").json["deploy_manager"]["allowed"])
+            self.assertIn("/", c.get("/deploy/sso").headers["Location"])
+            self.assertEqual(c.post("/api/internal/auth", json={"username": "bob", "password": "password1"}, headers=H).status_code, 403)
+            self.assertEqual(c.post("/api/internal/auth", json={"username": "ann", "password": "wrong"}, headers=H).status_code, 401)
+            a = c.post("/api/internal/auth", json={"username": "ann", "password": "password1"}, headers=H)
+            self.assertEqual((a.status_code, a.json["user"]["email"]), (200, "ann@example.com"))
+            adm = c.post("/api/internal/auth", json={"username": "admin", "password": "rootpass"}, headers=H).json["user"]
+            self.assertEqual((adm["role"], "system-backup" in adm["access"]["deploy"]), ("admin", True))
+            self.assertEqual(c.get("/api/internal/user?username=ann", headers=H).json["user"]["access"]["deploy"], ["build", "ssh-key"])
+            self.assertEqual(c.get("/api/internal/user?username=zz", headers=H).status_code, 404)
+            # log การเข้าใช้ (admin)
+            self.assertEqual(c.get("/api/access-log").status_code, 403)
+            self.assertEqual(self.login("admin", "rootpass"), 200)
+            log = c.get("/api/access-log?system=deploy&user=ann").json["entries"]
+            self.assertTrue(any(e["action"] == "deploy.login" and e["ok"] for e in log))
+            self.assertTrue(any(e["action"] == "deploy.login" and not e["ok"] for e in c.get("/api/access-log?system=deploy").json["entries"]))
+        finally:
+            os.environ.pop("DEPLOY_CENTRAL_TOKEN", None)
+            for n in ("ann", "bob"):
+                c.delete(f"/api/users/{n}")
+
 
 if __name__ == "__main__":
     unittest.main()

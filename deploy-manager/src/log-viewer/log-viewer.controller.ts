@@ -1,19 +1,26 @@
 import { Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { Roles } from '../auth/decorators/roles.decorator';
 import { UpsertLogFolderDto } from './dto/upsert-log-folder.dto';
 import { LogViewerService } from './log-viewer.service';
+import { Page } from '../auth/decorators/page.decorator';
 
+@Page('log-folders', 'error-logs')
 @Controller('log-folders')
 export class LogViewerController {
   constructor(private logViewerService: LogViewerService) {}
+
+  @Page('log-folders')
+  @Get('browse/:targetId')
+  browse(@CurrentUser() user: any, @Param('targetId') targetId: string, @Query('path') path?: string) {
+    return this.logViewerService.browse(user.sub, Number(targetId), path);
+  }
 
   @Get(':targetId')
   listForTarget(@Param('targetId') targetId: string) {
     return this.logViewerService.listFoldersForTarget(Number(targetId));
   }
 
-  @Roles('ADMIN')
+  @Page('log-folders')
   @Post(':targetId')
   upsert(@Param('targetId') targetId: string, @Body() dto: UpsertLogFolderDto) {
     return this.logViewerService.upsertFolder(
@@ -24,7 +31,7 @@ export class LogViewerController {
     );
   }
 
-  @Roles('ADMIN')
+  @Page('log-folders')
   @Delete(':targetId/:label')
   remove(@Param('targetId') targetId: string, @Param('label') label: string) {
     return this.logViewerService.removeFolder(Number(targetId), label);

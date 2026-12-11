@@ -71,6 +71,9 @@ pre{font-family:ui-monospace,Consolas,monospace;border-radius:8px}
 .login-page .login-box button{width:100%;padding:11px;border:0;border-radius:7px;background:#2563eb;color:#fff;font-size:14px}
 .login-page .login-box button:hover:not(:disabled){background:#1d4ed8}
 .login-box .error{margin-bottom:16px;padding:10px;border-radius:6px;background:#fee2e2;color:#991b1b;font-size:13px}
+.login-box .sso-btn{display:block;text-align:center;padding:11px;border-radius:7px;background:#0f172a;color:#fff;font-size:14px;text-decoration:none}
+.login-box .sso-btn:hover{background:#1e293b}
+.login-box .login-or{text-align:center;color:#9ca3af;font-size:12.5px;margin:14px 0}
 
 @media (max-width:700px){.wrap{padding:14px 12px 24px}.card{padding:14px}}
 
@@ -78,3 +81,22 @@ pre{font-family:ui-monospace,Consolas,monospace;border-radius:8px}
 .st-nav{display:inline-flex;align-items:center;gap:6px;font:500 13px inherit;font-family:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:7px 12px;text-decoration:none}
 .st-nav:hover{border-color:var(--blue)}
 
+
+/* My SSH Keys: เลือกใช้ key ของใคร */
+.dm-keysrc{display:flex;flex-direction:column;gap:6px;padding:12px 14px;margin-bottom:16px;border:1px solid var(--line);border-radius:8px}
+.dm-keysrc label{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-weight:600}
+.dm-keysrc select{min-width:280px;font-weight:400}
+.dm-keysrc small{color:var(--mut)}
+
+/* เลือกโฟลเดอร์ log (FolderBrowser) */
+.dm-modal{position:fixed;inset:0;z-index:50;background:rgba(8,14,28,.55);display:flex;align-items:flex-start;justify-content:center;padding:8vh 16px}
+.dm-modal-box{width:min(720px,100%);max-height:80vh;display:flex;flex-direction:column;gap:8px}
+.dm-fb-top{display:flex;justify-content:space-between;align-items:center}.dm-fb-top h3{margin:0}
+.dm-fb-path{display:flex;gap:8px}.dm-fb-path input{flex:1;font-family:monospace}
+.dm-fb-crumb{font-size:13px;word-break:break-all}.dm-fb-crumb .linkbtn{padding:0 2px}
+.dm-fb-list{overflow:auto;display:grid;gap:2px;min-height:120px;border:1px solid var(--line);border-radius:8px;padding:4px}
+.dm-fb-item{display:flex;justify-content:space-between;gap:10px;text-align:left;background:none;border:0;border-radius:6px;padding:7px 10px;font:inherit;color:inherit;cursor:pointer}
+.dm-fb-item:hover{background:var(--chip)}.dm-fb-item.dir span{font-weight:600}.dm-fb-item small,.dm-fb-mut{color:var(--mut)}
+.dm-fb-foot{display:flex;justify-content:flex-end}
+.dm-modal .linkbtn{background:none;border:0;color:var(--blue);cursor:pointer;font:inherit}
+.dm-fb-foot .primary{background:var(--blue);color:#fff;border-color:var(--blue)}

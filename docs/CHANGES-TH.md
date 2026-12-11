@@ -1,3 +1,12 @@
+# เพิ่มเติม (11 ธ.ค. 2026): User Management ที่ Central · ผู้ใช้เดียวกับ Deploy Manager (SSO)
+- Settings > User Management (/users): ผู้ใช้ · อีเมล · role · สิทธิ์รายหน้า Central + Deploy Manager · Microsoft 365 · log การเข้าใช้
+- User Management / MS365 Settings ของ Deploy Manager ย้ายมาที่ Central (เอาออกจาก Deploy Manager)
+- Deploy Manager login ด้วยบัญชี Central หรือ SSO จากลิงก์ใน Central (/deploy/sso) · เมนู / API ตามสิทธิ์รายหน้า
+- My SSH Keys: เลือกใช้ key ของ ตัวเอง / Central / ผู้ใช้อื่น ต่อเครื่อง · Config Files: ดึงจาก compose ของเครื่อง (จาก Central)
+- Log Folders: เลือกโฟลเดอร์บนเครื่องผ่าน SSH หรือพิมพ์ path · คู่มือ docs/USER-MANAGEMENT-TH.md
+
+---
+
 # เพิ่มเติม (9 ธ.ค. 2026): cm-update ทำชุดอัปเดต offline ให้ทุกครั้ง (สำหรับเครื่องที่ออกเน็ตไม่ได้)
 - หลัง build เสร็จ cm-update ทำโฟลเดอร์ dist/cm-offline-<วันเวลา>-<commit>/ เก็บ 3 ชุดล่าสุด
 - ส่งเฉพาะ image ที่เปลี่ยน และแยกไฟล์ละ 1 image: central-api.tar.gz / central-puller.tar.gz / deploy-manager.tar.gz + src.tar.gz + README.txt (บอกว่าอัปเดตตัวไหน)

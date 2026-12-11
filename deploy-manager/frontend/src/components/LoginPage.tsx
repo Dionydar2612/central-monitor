@@ -1,25 +1,31 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { login } from '../api/auth';
+import { centralSsoUrl, login } from '../api/auth';
 import type { LoginResponse } from '../api/auth';
 
 interface LoginPageProps {
   onLoginSuccess: (data: LoginResponse) => void;
+  initialError?: string | null;
 }
 
-export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
-  const [email, setEmail] = useState('');
+// เข้าสู่ระบบด้วยบัญชีเดียวกับ Central Monitor (ผู้ใช้ / สิทธิ์จัดการที่ Central > User Management)
+export default function LoginPage({ onLoginSuccess, initialError }: LoginPageProps) {
+  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError ?? null);
   const [loading, setLoading] = useState(false);
+  const [ssoHref, setSsoHref] = useState('');
+
+  useEffect(() => {
+    centralSsoUrl().then(setSsoHref);
+  }, []);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
     setLoading(true);
     try {
-      const data = await login(email, password);
-      onLoginSuccess(data);
+      onLoginSuccess(await login(username.trim(), password));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed');
     } finally {
@@ -31,17 +37,17 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
     <div className="login-page">
       <div className="login-box">
         <h1>Deploy Manager</h1>
-        <div className="subtitle">Sign in to continue</div>
+        <div className="subtitle">ใช้บัญชี Central Monitor</div>
         {error && <div className="error">{error}</div>}
+        {ssoHref && (
+          <a className="sso-btn" href={ssoHref}>
+            เข้าสู่ระบบผ่าน Central Monitor
+          </a>
+        )}
+        <div className="login-or">หรือ</div>
         <form onSubmit={handleSubmit}>
-          <label>Email</label>
-          <input
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            autoComplete="username"
-            required
-          />
+          <label>Username</label>
+          <input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" required />
           <label>Password</label>
           <input
             type="password"

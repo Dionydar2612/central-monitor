@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<!--
+  users.html - User Management (admin): ผู้ใช้คนเดียวกันทั้ง Central Monitor และ Deploy Manager
+    ผู้ใช้     : เพิ่ม / แก้ / ลบ · role · อีเมล · สิทธิ์รายหน้า Central + Deploy Manager · ผูก Microsoft 365
+    Microsoft 365 : Tenant / Client ID / Secret / Redirect URI (ย้ายมาจาก Deploy Manager)
+    การเข้าใช้  : login / logout ของ Central + Deploy Manager (login / SSO / เปิดหน้า)
+  ข้อมูล: /api/users* /api/ms365 /api/access-log (api.py -> users_service.py)
+-->
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Central Monitor - User Management</title>
+<link rel="stylesheet" href="/dashboard.css">
+</head>
+<body>
+<div class="wrap um">
+<header>
+<div><b>User Management</b><div class="an-sub">ผู้ใช้ + สิทธิ์ Central Monitor / Deploy Manager</div></div>
+<div class="sbadges" id="sbadges"></div>
+<div class="user"><a class="st-nav" href="/">&larr; Dashboard</a><a class="st-nav" href="/settings">Settings</a><span>Logged in as <b id="currentUsername">...</b></span><button id="logoutButton">Logout</button></div>
+</header>
+
+<nav class="an-tabs" id="umTabs" aria-label="User Management">
+<button type="button" data-tab="users" aria-pressed="true">ผู้ใช้</button>
+<button type="button" data-tab="ms365">Microsoft 365</button>
+<button type="button" data-tab="log">การเข้าใช้</button>
+</nav>
+
+<section class="card" id="umUsers">
+<div class="top"><h2>ผู้ใช้</h2><button class="st-btn primary" id="umAdd" type="button">+ เพิ่มผู้ใช้</button></div>
+<div class="tblw"><table>
+<thead><tr><th>ผู้ใช้</th><th>อีเมล</th><th>Role</th><th>Central Monitor</th><th>Deploy Manager</th><th>Login ล่าสุด</th><th></th></tr></thead>
+<tbody id="umBody"><tr><td colspan="7" class="empty">Loading...</td></tr></tbody>
+</table></div>
+<div class="st-msg" id="umMsg" role="status"></div>
+</section>
+
+<section class="card" id="umForm" hidden>
+<div class="top"><h2 id="umFormTitle">เพิ่มผู้ใช้</h2></div>
+<div class="st-grid">
+<div class="st-f" data-u="username"><label for="f_name">Username</label><input id="f_name" autocomplete="off"><div class="st-err"></div></div>
+<div class="st-f" data-u="display_name"><label for="f_disp">ชื่อที่แสดง</label><input id="f_disp" autocomplete="off"><div class="st-err"></div></div>
+<div class="st-f" data-u="email"><label for="f_email">อีเมล</label><input id="f_email" type="email" autocomplete="off"><div class="st-err"></div></div>
+<div class="st-f" data-u="password"><label for="f_pass" id="f_passLbl">รหัสผ่าน (อย่างน้อย 8 ตัว)</label><input id="f_pass" type="password" autocomplete="new-password"><div class="st-err"></div></div>
+<div class="st-f" data-u="role"><label for="f_role">Role</label><select id="f_role"><option value="viewer">viewer</option><option value="operator">operator</option><option value="admin">admin</option></select><div class="st-err"></div></div>
+</div>
+<div class="um-acc" data-u="access">
+<div class="um-accbox"><div class="um-acchead"><b>Central Monitor</b><span><button class="st-btn sm" type="button" data-all="central">ทั้งหมด</button><button class="st-btn sm" type="button" data-none="central">ไม่มี</button></span></div><div class="um-checks" id="accCentral"></div></div>
+<div class="um-accbox"><div class="um-acchead"><b>Deploy Manager</b><span><button class="st-btn sm" type="button" data-all="deploy">ทั้งหมด</button><button class="st-btn sm" type="button" data-none="deploy">ไม่มี</button></span></div><div class="um-checks" id="accDeploy"></div></div>
+<div class="st-err"></div>
+</div>
+<div class="st-grid">
+<div class="st-f"><label>&nbsp;</label><label class="st-check"><input type="checkbox" id="f_ms"> Login ด้วย Microsoft 365</label></div>
+<div class="st-f" data-u="ms365"><label for="f_msmail">อีเมล Microsoft 365 ที่ผูก</label><input id="f_msmail" type="email" autocomplete="off"><div class="st-err"></div></div>
+</div>
+<div class="st-msg" id="umFormMsg" role="alert"></div>
+<div class="st-row-end"><button class="st-btn" id="umCancel" type="button">Cancel</button><button class="st-btn primary" id="umSave" type="button">Save</button></div>
+</section>
+
+<section class="card" id="umMs" hidden>
+<div class="top"><h2>Microsoft 365 / Entra ID</h2></div>
+<div class="st-grid">
+<div class="st-f"><label>&nbsp;</label><label class="st-check"><input type="checkbox" id="ms_on"> เปิดใช้</label><div class="st-err" data-m="enabled"></div></div>
+<div class="st-f"><label for="ms_tenant">Tenant ID</label><input id="ms_tenant" autocomplete="off"><div class="st-err" data-m="tenant_id"></div></div>
+<div class="st-f"><label for="ms_client">Client ID</label><input id="ms_client" autocomplete="off"><div class="st-err" data-m="client_id"></div></div>
+<div class="st-f"><label for="ms_secret">Client secret</label><input id="ms_secret" type="password" autocomplete="new-password"><div class="st-err" data-m="client_secret"></div></div>
+<div class="st-f"><label for="ms_redirect">Redirect URI</label><input id="ms_redirect" autocomplete="off"><div class="st-err" data-m="redirect_uri"></div></div>
+</div>
+<div class="st-msg" id="msMsg" role="status"></div>
+<div class="st-row-end"><button class="st-btn primary" id="msSave" type="button">Save</button></div>
+</section>
+
+<section class="card" id="umLog" hidden>
+<div class="top"><h2>การเข้าใช้</h2><div class="an-tools"><select id="lgSys"><option value="">ทั้งหมด</option><option value="central">Central Monitor</option><option value="deploy">Deploy Manager</option></select><select id="lgUser"><option value="">ทุกผู้ใช้</option></select><button class="st-btn sm" id="lgReload" type="button">Reload</button></div></div>
+<div class="tblw"><table>
+<thead><tr><th>เวลา</th><th>ผู้ใช้</th><th>ระบบ</th><th>การกระทำ</th><th>รายละเอียด</th><th>IP</th><th>ผล</th></tr></thead>
+<tbody id="lgBody"><tr><td colspan="7" class="empty">Loading...</td></tr></tbody>
+</table></div>
+</section>
+</div>
+<script src="/badges.js"></script>
+<script src="/popup.js"></script>
+<script src="/users.js"></script>
+</body>
+</html>

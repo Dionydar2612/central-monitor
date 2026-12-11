@@ -1876,3 +1876,14 @@ tr.an-click.sel td{background:var(--chip);font-weight:600}.an-head .an-right{mar
 .an-cmpgrid li::before{content:counter(r);color:var(--mut)}.an-cmpgrid li:hover{background:var(--chip)}
 .an-cmpgrid li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.an-cmpgrid li small{grid-column:2/4;color:var(--mut);font-size:11.5px}
 @media (max-width:760px){.an-kpis.k8{grid-template-columns:repeat(2,minmax(0,1fr))}.an-mi-bar .an-note{margin-left:0}.an-donut .an-chart{flex-basis:100%;display:flex;justify-content:center}}
+
+/* ---------- User Management (users.html) ---------- */
+.um-acc{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:6px 0 12px}
+.um-accbox{border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.um-acchead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}.um-acchead span{display:flex;gap:6px}
+.um-checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:4px 12px}
+.um-checks .st-check small{margin-left:4px}
+.um-chip{display:inline-block;margin:1px 4px 1px 0;padding:1px 8px;border-radius:999px;background:var(--chip);color:var(--ink);font-size:12px;white-space:nowrap}
+.um-chip.all{background:var(--fill)}.um-chip.none{color:var(--mut)}
+.um td.ok{color:#0a9a60}.um td.bad{color:#e5484d}
+@media (max-width:760px){.um-acc{grid-template-columns:1fr}}

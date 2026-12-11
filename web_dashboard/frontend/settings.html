@@ -24,7 +24,7 @@
 <div class="user"><a class="st-nav" href="/">&larr; Dashboard</a><span>Logged in as <b id="currentUsername">...</b></span><button id="logoutButton">Logout</button></div>
 </header>
 
-<nav class="card sttools" aria-label="หน้าอื่น"><a href="/apps"><b>Apps &amp; Web</b><small>โปรแกรม / เว็บ / พอร์ต / Service / Docker ที่เฝ้าดู</small></a><a href="/network"><b>Network &amp; Security</b><small>ใครต่อหาใคร · Firewall · Route · Login ไม่สำเร็จ</small></a><a href="/ntp"><b>NTP</b><small>NTP server · offset / RTT / stratum · เวลาคลาดของเครื่อง</small></a><a href="/analytics" id="anLink"><b>User Analytics</b><small>สถิติการค้นหาจาก access log · ผู้ค้นหา (IP) / บริษัท · รายเดือน / รายวัน</small></a><a id="dmLink" href="#" target="_blank" rel="noopener" hidden><b>Deploy Manager ↗</b><small>Build · Compose up / down · Config · Log ของเครื่องปลายทาง (login แยก)</small></a></nav>
+<nav class="card sttools" aria-label="หน้าอื่น"><a href="/apps"><b>Apps &amp; Web</b><small>โปรแกรม / เว็บ / พอร์ต / Service / Docker ที่เฝ้าดู</small></a><a href="/network"><b>Network &amp; Security</b><small>ใครต่อหาใคร · Firewall · Route · Login ไม่สำเร็จ</small></a><a href="/ntp"><b>NTP</b><small>NTP server · offset / RTT / stratum · เวลาคลาดของเครื่อง</small></a><a href="/users" id="umLink"><b>User Management</b><small>ผู้ใช้ · สิทธิ์รายหน้า Central / Deploy Manager · Microsoft 365 · การเข้าใช้</small></a><a href="/analytics" id="anLink"><b>User Analytics</b><small>สถิติการค้นหาจาก access log · ผู้ค้นหา (IP) / บริษัท · รายเดือน / รายวัน</small></a><a id="dmLink" href="#" target="_blank" rel="noopener" hidden><b>Deploy Manager ↗</b><small>Build · Compose up / down · Config · Log ของเครื่องปลายทาง (ผู้ใช้เดียวกับ Central)</small></a></nav>
 <section class="card" id="targetsCard">
 <div class="top"><h2>Targets</h2><button class="st-btn primary" id="addBtn">+ Add target</button></div>
 <div class="tblw"><table>
@@ -265,23 +265,7 @@ journal log: path = <code>journal</code> (ทั้งเครื่อง) ห
 </div>
 </section>
 
-<!-- ผู้ใช้ + สิทธิ์ (data/state/users.json) -->
-<section class="card svc">
-<div class="top"><h2>Users</h2></div>
-<div style="color:var(--mut);font-size:13px"><b>viewer</b> ดูอย่างเดียว · <b>operator</b> + Pause/Resume, Acknowledge, Load INFO log, เลือก service, Custom alert rules (สร้าง/แก้/ลบได้ทุกกฎ), แก้การแจ้งเตือนและ Log ของแต่ละเครื่อง · <b>admin</b> + เพิ่ม/ลบเครื่อง, การเชื่อมต่อ, ผู้ใช้, Notifications, Data retention · บัญชีจาก docker/.env เป็น admin เสมอ (ใช้กู้ระบบได้)</div>
-<div class="tblw"><table>
-<thead><tr><th>Username</th><th>Role</th><th>Last login</th><th></th></tr></thead>
-<tbody id="userBody"><tr><td colspan="4" class="empty">Loading...</td></tr></tbody>
-</table></div>
-<div class="st-h3">Add user</div>
-<div class="st-grid">
-<div class="st-f" data-u="username"><label for="u_name">Username</label><input id="u_name" autocomplete="off"><div class="st-err"></div></div>
-<div class="st-f" data-u="password"><label for="u_pass">Password (อย่างน้อย 8 ตัว)</label><input id="u_pass" type="password" autocomplete="new-password"><div class="st-err"></div></div>
-<div class="st-f" data-u="role"><label for="u_role">Role</label><select id="u_role"><option value="viewer">viewer</option><option value="operator">operator</option><option value="admin">admin</option></select><div class="st-err"></div></div>
-<div class="st-f"><label>&nbsp;</label><button class="st-btn primary" id="userAdd" type="button">Add user</button></div>
-</div>
-<div class="st-msg" id="userMsg" role="status"></div>
-</section>
+<!-- ผู้ใช้ + สิทธิ์: ย้ายไปหน้า /users (User Management) -->
 <!-- การแจ้งเตือน (/api/alert-settings): puller.yaml -> sensors / thresholds -->
 <!-- ค่าเริ่มต้นทั้งระบบ: ซ่อนไว้ (ตั้งเฉพาะเครื่องในฟอร์มของเครื่อง แท็บ การแจ้งเตือน) -->
 <section class="card svc" id="alertsCard" hidden>

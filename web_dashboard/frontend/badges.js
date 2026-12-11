@@ -84,3 +84,16 @@
         setInterval(() => { if (!document.hidden) refresh(); }, 15000);   // แท็บที่ไม่ได้เปิดดู ไม่ต้องดึง
     })();
 })();
+/* สิทธิ์รายหน้า (Settings > User Management): ซ่อนลิงก์ไปหน้าที่ผู้ใช้คนนี้เข้าไม่ได้ */
+(function () {
+    const PATHS = { "/": "dashboard", "/events": "events", "/sensor": "sensor", "/apps": "apps", "/network": "network",
+                    "/ntp": "ntp", "/analytics": "analytics", "/settings": "settings", "/users": "users" };
+    fetch("/api/me", { credentials: "same-origin", cache: "no-store" }).then(r => r.ok ? r.json() : null).then(me => {
+        if (!me || !me.access) return;
+        const ok = k => (k === "users" ? me.role === "admin" : me.access.central.includes(k));
+        document.querySelectorAll("a[href]").forEach(a => {
+            const k = PATHS[a.getAttribute("href").split(/[?#]/)[0]];
+            if (k && !ok(k)) a.hidden = true;
+        });
+    }).catch(() => { /* ไม่ซ่อนอะไร (เซิร์ฟเวอร์ตรวจสิทธิ์อีกชั้น) */ });
+})();

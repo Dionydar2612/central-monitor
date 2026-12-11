@@ -2,7 +2,9 @@ import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { ContainerService } from './container.service';
 import { ServiceActionDto } from './dto/service-action.dto';
+import { Page } from '../auth/decorators/page.decorator';
 
+@Page('containers')
 @Controller('containers')
 export class ContainerController {
   constructor(private containerService: ContainerService) {}

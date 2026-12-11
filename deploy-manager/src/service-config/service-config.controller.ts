@@ -1,20 +1,28 @@
 import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
-import { Roles } from '../auth/decorators/roles.decorator';
 import { AddConfigFileDto } from './dto/add-config-file.dto';
 import { BackupPathDto } from './dto/backup-path.dto';
 import { RestoreBackupDto } from './dto/restore-backup.dto';
 import { UpdateFileContentDto } from './dto/update-file-content.dto';
 import { ServiceConfigService } from './service-config.service';
+import { Page } from '../auth/decorators/page.decorator';
 
+@Page('config-files', 'containers')
 @Controller('service-configs')
 export class ServiceConfigController {
   constructor(private serviceConfigService: ServiceConfigService) {}
 
-  @Roles('ADMIN')
+  @Page('config-files')
   @Get(':targetId')
   listForTarget(@Param('targetId') targetId: string) {
     return this.serviceConfigService.listForTarget(Number(targetId));
+  }
+
+  // ดึงรายการไฟล์ config จาก compose ของเครื่อง (เครื่องซิงก์จาก Central Monitor)
+  @Page('config-files')
+  @Post(':targetId/import-compose')
+  importCompose(@CurrentUser() user: any, @Param('targetId') targetId: string) {
+    return this.serviceConfigService.importFromCompose(user, Number(targetId));
   }
 
   @Get(':targetId/:serviceName')
@@ -22,7 +30,7 @@ export class ServiceConfigController {
     return this.serviceConfigService.get(Number(targetId), serviceName);
   }
 
-  @Roles('ADMIN')
+  @Page('config-files')
   @Post(':targetId/:serviceName/files')
   addFile(
     @Param('targetId') targetId: string,
@@ -32,7 +40,7 @@ export class ServiceConfigController {
     return this.serviceConfigService.addFile(Number(targetId), serviceName, dto.label, dto.filePath);
   }
 
-  @Roles('ADMIN')
+  @Page('config-files')
   @Delete(':targetId/:serviceName/files/:label')
   removeFile(
     @Param('targetId') targetId: string,

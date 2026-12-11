@@ -2,7 +2,9 @@ import { Body, Controller, Get, Param, Post } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { DeleteImageDto } from './dto/delete-image.dto';
 import { DockerImageService } from './docker-image.service';
+import { Page } from '../auth/decorators/page.decorator';
 
+@Page('images')
 @Controller('docker-images')
 export class DockerImageController {
   constructor(private dockerImageService: DockerImageService) {}

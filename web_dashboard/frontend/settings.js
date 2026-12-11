@@ -506,12 +506,12 @@ function readForm() {
     };
 }
 
-/* ---------- การ์ด Intellex Deploy Manager (เปิดแท็บใหม่ · login ของ Deploy Manager เอง) ---------- */
+/* ---------- การ์ด Intellex Deploy Manager (เปิดแท็บใหม่ · SSO ด้วยผู้ใช้เดียวกับ Central) ---------- */
 async function loadLinks() {
     try {
         const d = (await api("GET", "/api/links")).deploy_manager || {};
-        if (!d.enabled) return;
-        $("dmLink").href = d.url || `${location.protocol}//${location.hostname}:${d.port || 8091}/`;
+        if (!d.enabled || !d.allowed) return;
+        $("dmLink").href = d.sso || "/deploy/sso";          /* เข้า Deploy Manager ด้วยบัญชีเดียวกับ Central (SSO) */
         $("dmLink").hidden = false;
     } catch (e) { /* ไม่แสดงการ์ด */ }
 }
@@ -1008,63 +1008,7 @@ async function deleteCheck(c) {
     catch (e) { if (e.message !== "auth") say("checkMsg", "ลบไม่สำเร็จ: " + e.message, "bad"); }
 }
 
-/* ---------- Users ---------- */
-
-function fmtTime(sec) { return sec ? new Date(sec * 1000).toLocaleString("en-GB") : "-"; }
-
-async function loadUsers() {
-    try {
-        const d = await api("GET", "/api/users");
-        const tb = $("userBody"); tb.textContent = "";
-        tb.append(el("tr", {}, el("td", {}, el("b", {}, d.builtin_admin), " ", el("small", { class: "st-mut" }, "(docker/.env)")),
-            el("td", {}, "admin"), el("td", {}, "-"), el("td", {}, el("small", { class: "st-mut" }, "เปลี่ยนที่ docker/.env"))));
-        d.users.forEach(u => {
-            const sel = el("select", { class: "st-sel", "aria-label": `Role of ${u.username}` });
-            (d.roles || ["viewer", "operator", "admin"]).forEach(r => { const o = el("option", { value: r }, r); if (r === u.role) o.selected = true; sel.append(o); });
-            sel.addEventListener("change", () => updateUser(u.username, { role: sel.value }));
-            tb.append(el("tr", {},
-                el("td", {}, el("b", {}, u.username)),
-                el("td", {}, sel),
-                el("td", {}, fmtTime(u.last_login)),
-                el("td", {}, el("div", { class: "st-actions" },
-                    el("button", { class: "st-btn sm", onclick: () => resetPassword(u.username) }, "Reset password"),
-                    el("button", { class: "st-btn sm danger", onclick: () => deleteUser(u.username) }, "Delete")))));
-        });
-    } catch (e) { if (e.message !== "auth") say("userMsg", "โหลดผู้ใช้ไม่สำเร็จ: " + e.message, "bad"); }
-}
-
-async function updateUser(name, body) {
-    try { await api("PUT", "/api/users/" + encodeURIComponent(name), body); say("userMsg", `แก้ ${name} แล้ว`, "ok"); }
-    catch (e) { if (e.message !== "auth") say("userMsg", (e.fields ? Object.values(e.fields).join(" · ") : e.message), "bad"); }
-    await loadUsers();
-}
-
-async function resetPassword(name) {
-    const pw = prompt(`รหัสผ่านใหม่ของ ${name} (อย่างน้อย 8 ตัว)`);
-    if (pw) await updateUser(name, { password: pw });
-}
-
-async function deleteUser(name) {
-    if (!confirm(`ลบผู้ใช้ "${name}" ?`)) return;
-    try { await api("DELETE", "/api/users/" + encodeURIComponent(name)); say("userMsg", `ลบ ${name} แล้ว`, "ok"); }
-    catch (e) { if (e.message !== "auth") say("userMsg", "ลบไม่สำเร็จ: " + e.message, "bad"); }
-    await loadUsers();
-}
-
-async function addUser() {
-    document.querySelectorAll("[data-u] .st-err").forEach(n => n.textContent = "");
-    const body = { username: $("u_name").value.trim(), password: $("u_pass").value, role: $("u_role").value };
-    try {
-        await api("POST", "/api/users", body);
-        $("u_name").value = ""; $("u_pass").value = "";
-        say("userMsg", `เพิ่ม ${body.username} (${body.role}) แล้ว`, "ok");
-        await loadUsers();
-    } catch (e) {
-        if (e.message === "auth") return;
-        Object.entries(e.fields || {}).forEach(([k, msg]) => { const b = document.querySelector(`[data-u="${k}"] .st-err`); if (b) b.textContent = msg; });
-        say("userMsg", e.fields ? "กรุณาแก้ช่องที่มีข้อความสีแดง" : "เพิ่มไม่สำเร็จ: " + e.message, "bad");
-    }
-}
+/* ---------- Users: ย้ายไปหน้า /users (users.js) ---------- */
 
 /* ---------- ผู้ใช้ / Logout / เริ่มต้น ---------- */
 
@@ -1270,7 +1214,6 @@ document.addEventListener("DOMContentLoaded", () => {
     $("addCheckBtn").onclick = () => openCheckForm(null);
     $("checkCancel").onclick = () => { $("checkForm").hidden = true; };
     $("checkSave").onclick = saveCheck;
-    $("userAdd").onclick = addUser;
     /* Web checks ซ่อนไว้ก่อน: เปลี่ยน SHOW_CHECKS เป็น true แล้วการ์ดจะกลับมา (คู่กับ dashboard.js) */
     const SHOW_CHECKS = false;
     $("checksCard").hidden = !SHOW_CHECKS;
@@ -1295,18 +1238,19 @@ document.addEventListener("DOMContentLoaded", () => {
     document.querySelectorAll("#formCard .ftabs button").forEach(b => { b.onclick = () => formTab(b.dataset.t); });
     ["r_log", "r_log_u"].forEach(id => $(id).addEventListener("input", retentionWarn));
     (async () => {
-        let role = "admin";
-        try { const d = await api("GET", "/api/me"); $("currentUsername").textContent = d.username || "?"; role = d.role || "viewer"; }
+        let role = "admin", acc = null;
+        try { const d = await api("GET", "/api/me"); $("currentUsername").textContent = d.username || "?"; role = d.role || "viewer"; acc = d.access; }
         catch (e) { return; }
         S.role = role;
         if (role !== "admin") {                    /* operator: เครื่อง (การแจ้งเตือน + Log) + Custom alert rules */
             document.querySelectorAll("section.card").forEach(c => { if (!["rulesCard", "targetsCard", "formCard"].includes(c.id)) c.hidden = true; });
             $("addBtn").hidden = true;
-            if ($("anLink")) $("anLink").hidden = true;    /* User Analytics = admin เท่านั้น */
-            loadTargets(); loadAlerts();
+            if ($("anLink")) $("anLink").hidden = !(acc && acc.central.includes("analytics"));   /* User Analytics ตามสิทธิ์รายหน้า */
+            if ($("umLink")) $("umLink").hidden = true;    /* User Management = admin เท่านั้น */
+            loadTargets(); loadAlerts(); loadLinks();
             return;
         }
-        loadTargets(); loadUsers(); loadRetention(); loadAlerts(); loadNotify(); loadLinks();
+        loadTargets(); loadRetention(); loadAlerts(); loadNotify(); loadLinks();
         if (SHOW_CHECKS) loadChecks();
     })();
 });

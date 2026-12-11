@@ -17,8 +17,7 @@ import { LogViewerModule } from './log-viewer/log-viewer.module';
 import { AuditModule } from './audit/audit.module';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard';
 import { RolesGuard } from './auth/guards/roles.guard';
-import { UserModule } from './user/user.module';
-import { Ms365SettingsModule } from './ms365-settings/ms365-settings.module';
+import { PageGuard } from './auth/guards/page.guard';
 import { SystemBackupModule } from './system-backup/system-backup.module';
 
 @Module({
@@ -36,14 +35,13 @@ import { SystemBackupModule } from './system-backup/system-backup.module';
     ComposeEditorModule,
     LogViewerModule,
     AuditModule,
-    UserModule,
-    Ms365SettingsModule,
     SystemBackupModule,],
   controllers: [AppController],
   providers: [
     AppService,
     { provide: APP_GUARD, useClass: JwtAuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
+    { provide: APP_GUARD, useClass: PageGuard },
   ],
 })
 export class AppModule {}

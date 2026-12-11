@@ -4,7 +4,9 @@ import { ComposeEditorService } from './compose-editor.service';
 import { BackupPathDto } from './dto/backup-path.dto';
 import { RestoreBackupDto } from './dto/restore-backup.dto';
 import { UpdateContentDto } from './dto/update-content.dto';
+import { Page } from '../auth/decorators/page.decorator';
 
+@Page('containers', 'config-files')
 @Controller('compose-editor')
 export class ComposeEditorController {
   constructor(private composeEditorService: ComposeEditorService) {}

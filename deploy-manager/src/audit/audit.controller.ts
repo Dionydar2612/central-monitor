@@ -1,12 +1,12 @@
 import { Controller, Get, Query } from '@nestjs/common';
-import { Roles } from '../auth/decorators/roles.decorator';
 import { AuditService } from './audit.service';
+import { Page } from '../auth/decorators/page.decorator';
 
+@Page('audit-log')
 @Controller('audit-logs')
 export class AuditController {
   constructor(private auditService: AuditService) {}
 
-  @Roles('ADMIN')
   @Get()
   list(@Query('targetId') targetId?: string, @Query('operationType') operationType?: string) {
     return this.auditService.list({

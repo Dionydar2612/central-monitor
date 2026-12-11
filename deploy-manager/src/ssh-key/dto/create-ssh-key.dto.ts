@@ -1,4 +1,4 @@
-import { IsIn, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsString, MinLength } from 'class-validator';
 
 export class CreateSshKeyDto {
   @IsString()
@@ -16,4 +16,14 @@ export class CreateSshKeyDto {
   @IsOptional()
   @IsString()
   sudoPassword?: string;
+}
+
+// My SSH Keys: ใช้ key ของใครกับเครื่องนี้
+export class KeyChoiceDto {
+  @IsIn(['own', 'central', 'user'])
+  source!: string;
+
+  @IsOptional()
+  @IsInt()
+  userId?: number;
 }

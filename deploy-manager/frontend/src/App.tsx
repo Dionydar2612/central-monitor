@@ -10,10 +10,9 @@ import BuildView from './components/BuildView';
 import LogFolderSettings from './components/LogFolderSettings';
 import ErrorLogsView from './components/ErrorLogsView';
 import AuditLogView from './components/AuditLogView';
-import UserManagementView from './components/UserManagementView';
-import Ms365SettingsView from './components/Ms365SettingsView';
 import SystemBackupView from './components/SystemBackupView';
 import type { LoginResponse } from './api/auth';
+import { logout, logView, refreshMe, ssoLogin } from './api/auth';
 import { centralLink, rememberTargetName } from './api/targets';
 const STORAGE_KEY = 'auth';
 type View =
@@ -28,17 +27,15 @@ type View =
   | 'log-folders'
   | 'error-logs'
   | 'audit-log'
-  | 'users'
-  | 'ms365-settings'
   | 'system-backup';
 function App() {
   const [auth, setAuth] = useState<LoginResponse | null>(null);
+  const [ssoError, setSsoError] = useState<string | null>(null);
   const [view, setView] = useState<View>(() => {
     // ลิงก์ "Deploy ↗" จาก Central Monitor: #host=<ชื่อเครื่อง> -> เลือกเครื่องนั้น + เปิด Container Status
     const m = location.hash.match(/host=([^&]+)/);
     if (!m) return 'dashboard';
     rememberTargetName(decodeURIComponent(m[1]));
-    history.replaceState(null, '', location.pathname);
     return 'containers';
   });
   const [centralHref, setCentralHref] = useState('');
@@ -46,23 +43,47 @@ function App() {
     if (auth) centralLink().then(setCentralHref);
   }, [auth]);
   useEffect(() => {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (stored) {
-      setAuth(JSON.parse(stored));
+    // SSO จาก Central Monitor (/deploy/sso -> #sso=<ticket>) : ผู้ใช้คนเดียวกับที่ login Central อยู่
+    const sso = location.hash.match(/sso=([^&]+)/);
+    if (location.hash) history.replaceState(null, '', location.pathname);
+    if (sso) {
+      ssoLogin(decodeURIComponent(sso[1]))
+        .then(handleLoginSuccess)
+        .catch((e) => setSsoError(e instanceof Error ? e.message : 'SSO failed'));
+      return;
     }
+    const stored = localStorage.getItem(STORAGE_KEY);
+    if (!stored) return;
+    setAuth(JSON.parse(stored));
+    // สิทธิ์ล่าสุดจาก Central (admin ถอน / เปลี่ยนสิทธิ์ -> มีผลเมื่อเปิดหน้า)
+    refreshMe()
+      .then(handleLoginSuccess)
+      .catch((e) => {
+        if (/401|403|สิทธิ์|เข้าสู่ระบบ|ไม่พบผู้ใช้/.test(String(e?.message))) {
+          localStorage.removeItem(STORAGE_KEY);
+          setAuth(null);
+        }
+      });
   }, []);
+  // log การเข้าใช้ (Central > User Management > การเข้าใช้)
+  useEffect(() => {
+    if (auth && view !== 'dashboard') logView(view);
+  }, [auth?.user.id, view]);
   function handleLoginSuccess(data: LoginResponse) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
     setAuth(data);
   }
-  function handleLogout() {
+  async function handleLogout() {
+    await logout();
     localStorage.removeItem(STORAGE_KEY);
     setAuth(null);
   }
   if (!auth) {
-    return <LoginPage onLoginSuccess={handleLoginSuccess} />;
+    return <LoginPage onLoginSuccess={handleLoginSuccess} initialError={ssoError} />;
   }
   const isAdmin = auth.user.role === 'ADMIN';
+  const access = auth.user.access ?? [];
+  const can = (v: View) => isAdmin || access.includes(v);
   // เมนู: [หน้า, ชื่อปุ่ม, คำอธิบายบนการ์ดหน้าแรก, เฉพาะ admin]
   const menu: [View, string, string, boolean][] = [
     ['build', 'Build Image', 'สร้าง Docker image จาก build profile', false],
@@ -71,15 +92,14 @@ function App() {
     ['images', 'Docker Images', 'image บนเครื่องปลายทาง', false],
     ['error-logs', 'Error Logs', 'log ที่มี error จากโฟลเดอร์ที่ตั้งไว้', false],
     ['hosts', 'Hosts', 'เครื่องจาก Central Monitor · ตรวจ SSH / docker · เลือก compose', false],
-    ['ssh-key', 'My SSH Key', 'SSH key ของฉันแยกตามเครื่อง', false],
+    ['ssh-key', 'My SSH Keys', 'key ของฉัน · เลือกใช้ key ของใครก็ได้ต่อเครื่อง', false],
     ['config-files', 'Config Files', 'compose / config ของแต่ละ service', true],
     ['log-folders', 'Log Folders', 'โฟลเดอร์ log ที่ให้ดูได้', true],
     ['audit-log', 'Audit Log', 'ใครทำอะไร เมื่อไร', true],
-    ['users', 'User Management', 'ผู้ใช้และสิทธิ์', true],
-    ['ms365-settings', 'MS365 Settings', 'login ด้วย Microsoft 365 / Entra ID', true],
     ['system-backup', 'System Backup', 'สำรอง / กู้คืนข้อมูลระบบ', true],
   ];
-  const items = menu.filter((m) => !m[3] || isAdmin);
+  // หน้าที่เห็น = สิทธิ์รายหน้าที่ admin ตั้งใน Central Monitor > User Management (ADMIN = ทุกหน้า)
+  const items = menu.filter((m) => can(m[0]));
   return (
     <div className="wrap">
       <header>
@@ -93,8 +113,13 @@ function App() {
               Central Monitor ↗
             </a>
           )}
+          {centralHref && isAdmin && (
+            <a className="st-nav" href={`${centralHref.replace(/\/$/, '')}/users`} target="_blank" rel="noopener">
+              ผู้ใช้ / สิทธิ์ ↗
+            </a>
+          )}
           <span>
-            Logged in as <b>{auth.user.email}</b>
+            Logged in as <b>{auth.user.displayName || auth.user.username || auth.user.email}</b>
             <span className="role">{auth.user.role}</span>
           </span>
           <button onClick={handleLogout}>Logout</button>
@@ -120,19 +145,17 @@ function App() {
           ))}
         </nav>
       )}
-      {view === 'build' && <BuildView isAdmin={isAdmin} />}
-      {view === 'terminal' && <TerminalView />}
-      {view === 'containers' && <ContainerStatusView />}
-      {view === 'images' && <DockerImageView />}
-      {view === 'error-logs' && <ErrorLogsView />}
-      {view === 'config-files' && isAdmin && <ConfigFileSettings />}
-      {view === 'log-folders' && isAdmin && <LogFolderSettings />}
-      {view === 'audit-log' && isAdmin && <AuditLogView />}
-      {view === 'users' && isAdmin && <UserManagementView />}
-      {view === 'ms365-settings' && isAdmin && <Ms365SettingsView />}
-      {view === 'system-backup' && isAdmin && <SystemBackupView />}
-      {view === 'hosts' && <HostManagement isAdmin={isAdmin} />}
-      {view === 'ssh-key' && <SshKeyManagement />}
+      {view === 'build' && can('build') && <BuildView isAdmin={isAdmin} />}
+      {view === 'terminal' && can('terminal') && <TerminalView />}
+      {view === 'containers' && can('containers') && <ContainerStatusView />}
+      {view === 'images' && can('images') && <DockerImageView />}
+      {view === 'error-logs' && can('error-logs') && <ErrorLogsView />}
+      {view === 'config-files' && can('config-files') && <ConfigFileSettings />}
+      {view === 'log-folders' && can('log-folders') && <LogFolderSettings />}
+      {view === 'audit-log' && can('audit-log') && <AuditLogView />}
+      {view === 'system-backup' && can('system-backup') && <SystemBackupView />}
+      {view === 'hosts' && can('hosts') && <HostManagement isAdmin={isAdmin} />}
+      {view === 'ssh-key' && can('ssh-key') && <SshKeyManagement />}
     </div>
   );
 }

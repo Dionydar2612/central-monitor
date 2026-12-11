@@ -17,7 +17,9 @@ const ALLOWED_TABS: Record<string, string> = {
   df: 'df -h',
   free: 'free -h',
 };
+import { Page } from '../auth/decorators/page.decorator';
 
+@Page('terminal')
 @Controller('terminal')
 export class TerminalController {
   constructor(

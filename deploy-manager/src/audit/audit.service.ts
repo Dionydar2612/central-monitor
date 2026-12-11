@@ -40,12 +40,13 @@ export class AuditService {
         finishedAt: new Date(),
       },
     });
-    this.forwardToCentral(row);
+    this.forwardToCentral(row).catch(() => undefined);
   }
 
   // ส่งต่อไป Activity log ของ Central Monitor (+ แจ้ง Teams เมื่อ failed ตามที่ตั้งใน Central)
   // ไม่รอผล / ไม่ทำให้งานหลักล้มถ้า Central ไม่ตอบ
-  private forwardToCentral(row: {
+  private async forwardToCentral(row: {
+    userId: number;
     userEmail: string;
     operationType: string;
     targetName: string | null;
@@ -57,11 +58,13 @@ export class AuditService {
     const url = process.env.CENTRAL_API_URL;
     const token = process.env.CENTRAL_API_TOKEN;
     if (!url || !token) return;
+    // ชื่อผู้ใช้เดียวกับ Central (ผู้ใช้ที่ผูกแล้ว) ไม่งั้นใช้อีเมล
+    const u = await this.prisma.user.findUnique({ where: { id: row.userId } }).catch(() => null);
     fetch(`${url.replace(/\/$/, '')}/api/internal/deploy-event`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Central-Token': token },
       body: JSON.stringify({
-        user: row.userEmail,
+        user: u?.centralUsername || row.userEmail,
         action: row.operationType,
         target: row.targetName,
         ok: row.result === 'success',

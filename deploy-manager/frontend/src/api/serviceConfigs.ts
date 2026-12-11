@@ -112,3 +112,8 @@ export function deleteBackup(targetId: number, serviceName: string, label: strin
     { method: 'POST', body: JSON.stringify({ backupPath }) },
   );
 }
+
+// ดึงรายการไฟล์ config จาก compose ของเครื่อง (เครื่องซิงก์จาก Central Monitor · compose ที่เลือกในหน้า Hosts)
+export function importFromCompose(targetId: number): Promise<{ services: number; added: number; compose: string }> {
+  return apiFetch(`/service-configs/${targetId}/import-compose`, { method: 'POST' });
+}

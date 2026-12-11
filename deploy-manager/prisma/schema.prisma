@@ -22,10 +22,13 @@ model User {
   localLoginEnabled  Boolean    @default(true)
   ms365LoginEnabled  Boolean    @default(false)
   ms365LinkedEmail   String?
+  // ผู้ใช้เดียวกับ Central Monitor (users.json) - login / SSO ผ่าน central แล้วผูกด้วยชื่อนี้
+  centralUsername    String?    @unique
   createdAt          DateTime   @default(now())
   updatedAt          DateTime   @updatedAt
   sshKeys            SshKey[]
   buildJobs          BuildJob[]
+  keyChoices         SshKeyChoice[]
 }
 
 model Target {
@@ -44,6 +47,7 @@ model Target {
   buildJobs       BuildJob[]
   buildProfiles   BuildProfile[]
   logFolders      LogFolder[]
+  keyChoices      SshKeyChoice[]
 }
 
 model SshKey {
@@ -59,6 +63,21 @@ model SshKey {
   encryptedSudoPassword String?
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
+
+  @@unique([userId, targetId])
+}
+
+// My SSH Keys: เลือกว่าแต่ละเครื่องจะใช้ key ของใคร (ไม่มีแถว = key ของตัวเอง ไม่มีก็ใช้ key ของ Central)
+//   source: "own" | "central" | "user" (ใช้ key ของ sourceUserId สำหรับเครื่องนี้)
+model SshKeyChoice {
+  id           Int      @id @default(autoincrement())
+  userId       Int
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  targetId     Int
+  target       Target   @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  source       String   @default("own")
+  sourceUserId Int?
+  updatedAt    DateTime @updatedAt
 
   @@unique([userId, targetId])
 }

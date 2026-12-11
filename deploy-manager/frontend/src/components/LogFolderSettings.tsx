@@ -1,6 +1,7 @@
 import { pickTarget, rememberTarget } from '../api/targets';
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../api/client';
+import FolderBrowser from './FolderBrowser';
 import {
   listLogFolders,
   removeLogFolder,
@@ -24,6 +25,7 @@ function LogFolderSettings() {
   const [label, setLabel] = useState('');
   const [folderPath, setFolderPath] = useState('');
   const [pattern, setPattern] = useState('');
+  const [browsing, setBrowsing] = useState(false);
 
   useEffect(() => {
     apiFetch('/targets').then((data: Target[]) => {
@@ -79,7 +81,7 @@ function LogFolderSettings() {
 
   return (
     <div className="card dm-view">
-      <h2>Log Folders (admin)</h2>
+      <h2>Log Folders</h2>
 
       <div style={{ display: 'flex', gap: 12, marginBottom: 20, alignItems: 'center' }}>
         <select value={targetId ?? ''} onChange={(e) => setTargetId(rememberTarget(Number(e.target.value)))}>
@@ -138,6 +140,9 @@ function LogFolderSettings() {
             value={folderPath}
             onChange={(e) => setFolderPath(e.target.value)}
           />
+          <button type="button" onClick={() => setBrowsing(true)} disabled={targetId === null}>
+            เลือกโฟลเดอร์...
+          </button>
           <input
             placeholder="Filename pattern (optional) เช่น web-frontend-*.log"
             style={{ minWidth: 240 }}
@@ -147,6 +152,19 @@ function LogFolderSettings() {
           <button onClick={handleAdd}>+ เพิ่ม</button>
         </div>
       </div>
+      {browsing && targetId !== null && (
+        <FolderBrowser
+          targetId={targetId}
+          start={folderPath.trim() || undefined}
+          onClose={() => setBrowsing(false)}
+          onPick={(folder, file) => {
+            setFolderPath(folder);
+            if (file) setPattern(file);
+            if (!label.trim()) setLabel(folder.split('/').filter(Boolean).pop() || folder);
+            setBrowsing(false);
+          }}
+        />
+      )}
     </div>
   );
 }

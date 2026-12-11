@@ -73,9 +73,11 @@ logic จริงแยกอยู่ในโมดูลของตัว�
     POST /api/targets/<name>/winrm-uninstall  ถอนทุกอย่างออกจากเครื่อง Windows จากหน้าเว็บ (+ ลบเครื่องออกจาก central)
 """
 
+import json
 import os
 import re
 import time
+from urllib.parse import quote
 
 from ruamel.yaml import YAMLError
 from flask import Flask, g, jsonify, redirect, request, send_from_directory, session
@@ -99,7 +101,7 @@ import netsec_service
 import ui_order_service
 from users_service import UserError, role_at_least
 from clients import prom_value, puller_get, puller_post
-from settings import resolve_web_name
+from settings import STATE_DIR, resolve_web_name
 from logs_service import (
     get_errors_15m,
     get_info_logs,
@@ -152,7 +154,8 @@ def require_authentication():
     if request.path in ("/health", "/login", "/api/login"):
         return None
 
-    if request.path in ("/api/internal/ssh-hosts", "/api/internal/deploy-event"):
+    if request.path in ("/api/internal/ssh-hosts", "/api/internal/deploy-event", "/api/internal/auth",
+                        "/api/internal/sso-redeem", "/api/internal/user"):
         return None                                # ตรวจ token ของ Deploy Manager ในตัว endpoint เอง
 
     if request.path.startswith("/static/"):
@@ -172,7 +175,16 @@ def require_authentication():
         return redirect("/login")
     g.role = role
 
+    # สิทธิ์รายหน้า (Settings > User Management): หน้าที่ไม่ได้รับสิทธิ์ -> ไปหน้าแรกที่เข้าได้
+    username = session.get("username", "")
+    page = _page_of(request.path)
+    if page and not users_service.can_access(username, role, "central", page, AUTH_USERNAME):
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "forbidden", "page": page}), 403
+        return redirect(_first_page(username, role))
     needed = _required_role(request.method, request.path)
+    if page == "analytics":
+        needed = "viewer"                          # User Analytics: admin ให้สิทธิ์รายคนได้
     if not role_at_least(role, needed):
         if request.path.startswith("/api/"):
             return jsonify({"error": "forbidden", "required_role": needed}), 403
@@ -187,6 +199,27 @@ _SERVICES_PATH = re.compile(r"^/api/targets/[^/]+/services$")
 _WIN_TASKS_PATH = re.compile(r"^/api/host/[^/]+/win-tasks$")
 _NETSEC_REFRESH = re.compile(r"^/api/netsec/[^/]+/refresh$")
 _TARGET_PATH = re.compile(r"^/api/targets/(?!host-key$|winrm-cert$|winrm-test$|windows-setup\.zip$)[^/]+$")
+
+
+def _page_of(path):
+    """หน้าเว็บของ Central ที่ path นี้เป็นของ (ตรวจสิทธิ์รายหน้า) · API ที่ใช้ร่วมหลายหน้าไม่นับ"""
+    if path.startswith("/api/analytics"):
+        return "analytics"
+    return users_service.PAGE_BY_PATH.get(path)
+
+
+def _access_of(username):
+    prof = users_service.profile(username, AUTH_USERNAME)
+    return prof["access"] if prof else {"central": [], "deploy": []}
+
+
+def _first_page(username, role=None):
+    """หน้าแรกที่ผู้ใช้เข้าได้ (ไม่มีหน้า Central เลย -> Deploy Manager / หน้าแจ้งไม่มีสิทธิ์)"""
+    acc = _access_of(username)
+    for k, _, path in users_service.CENTRAL_PAGES:
+        if k in acc["central"]:
+            return path
+    return "/deploy/sso" if acc["deploy"] else "/no-access"
 
 
 def _required_role(method, path):
@@ -209,7 +242,8 @@ def _required_role(method, path):
         return "operator"                          # ค่าเริ่มต้นสำหรับแสดงในช่องว่าง
     if path == "/api/groups/move":
         return "admin"                             # ย้ายกลุ่ม (แก้ puller.yaml)
-    if path.startswith(("/api/targets", "/api/users", "/api/retention", "/api/alert-settings", "/api/notify-settings", "/api/agent-info")):
+    if path.startswith(("/api/targets", "/api/users", "/api/retention", "/api/alert-settings", "/api/notify-settings", "/api/agent-info",
+                         "/api/ms365", "/api/access-log")) or path in ("/users", "/users.html"):
         return "admin"
     if path in ("/analytics", "/analytics.html") or path.startswith("/api/analytics"):
         return "admin"                             # User Analytics: ประวัติการค้นหาของผู้ใช้ = เฉพาะ admin
@@ -258,7 +292,7 @@ _AUDIT_RULES = [
     ("POST", re.compile(r"^/api/logs/unack$"), "log.unack", ("web",)),
     ("POST", re.compile(r"^/api/logs/ack-fp$"), "log.ack_fp", ("fp", "hours", "web", "note")),
     ("POST", re.compile(r"^/api/logs/unack-fp$"), "log.unack_fp", ("fp",)),
-    ("POST", re.compile(r"^/api/users$"), "user.add", ("username", "role")),
+    ("POST", re.compile(r"^/api/users$"), "user.add", ("username", "role", "email", "access")),
     ("PUT", re.compile(r"^/api/retention$"), "settings.retention",
      ("log_retention", "incident_retention", "system_history_retention")),
     ("PUT", re.compile(r"^/api/alert-settings$"), "settings.alerts",
@@ -274,7 +308,8 @@ _AUDIT_RULES = [
     ("POST", re.compile(r"^/api/apps/bulk$"), "apps.bulk_add", ("web", "ports")),
     ("POST", re.compile(r"^/api/alert-rules/test$"), "settings.alert_rules_test", ("name",)),
     ("POST", re.compile(r"^/api/notify-settings/summary-now$"), "settings.notify_summary_now", ()),
-    ("PUT", re.compile(r"^/api/users/(?P<t>[^/]+)$"), "user.update", ("role",)),
+    ("PUT", re.compile(r"^/api/users/(?P<t>[^/]+)$"), "user.update", ("role", "email", "display_name", "access", "ms365")),
+    ("PUT", re.compile(r"^/api/ms365$"), "ms365.update", ("enabled", "tenant_id", "client_id", "redirect_uri")),
     ("DELETE", re.compile(r"^/api/users/(?P<t>[^/]+)$"), "user.delete", ()),
 ]
 
@@ -386,7 +421,20 @@ def current_user():
         return jsonify({"authenticated": False}), 401
 
     role = getattr(g, "role", None) or session.get("role") or "viewer"
-    return jsonify({"authenticated": True, "username": session.get("username", ""), "role": role})
+    name = session.get("username", "")
+    prof = users_service.profile(name, AUTH_USERNAME) or {}
+    return jsonify({"authenticated": True, "username": name, "role": role,
+                    "display_name": prof.get("display_name") or "", "email": prof.get("email") or "",
+                    "access": prof.get("access") or users_service.effective_access(role, None)})
+
+
+@app.get("/no-access")
+def no_access_page():
+    """ล็อกอินได้แต่ไม่มีสิทธิ์หน้าไหนเลย"""
+    return ("<!doctype html><meta charset=utf-8><title>Central Monitor</title><link rel=stylesheet href=/dashboard.css>"
+            "<div class=wrap><section class=card style='margin-top:40px'><h2>ยังไม่มีสิทธิ์เข้าหน้าใด</h2>"
+            "<p>ติดต่อผู้ดูแลระบบ (admin) ให้เพิ่มสิทธิ์ใน Settings &gt; User Management</p>"
+            "<button onclick=\"fetch('/api/logout',{method:'POST'}).then(()=>location.href='/login')\">Logout</button></section></div>")
 
 
 # ============================================================
@@ -414,7 +462,10 @@ def retention_put():
 @app.get("/api/users")
 def users_list():
     return jsonify({"users": users_service.list_users(), "builtin_admin": AUTH_USERNAME,
-                    "roles": list(users_service.ROLES)})
+                    "roles": list(users_service.ROLES),
+                    "pages": {"central": [{"key": k, "label": l} for k, l, _ in users_service.CENTRAL_PAGES],
+                              "deploy": [{"key": k, "label": l, "admin": a} for k, l, a in users_service.DEPLOY_PAGES]},
+                    "defaults": {"central": list(users_service.DEFAULT_CENTRAL), "deploy": []}})
 
 
 @app.post("/api/users")
@@ -436,7 +487,8 @@ def users_update(name):
     if name == session.get("username") and body.get("role") not in (None, "admin"):
         return jsonify({"error": "validation", "fields": {"role": "ลดสิทธิ์ตัวเองไม่ได้"}}), 400
     try:
-        user = users_service.update_user(name, {k: body[k] for k in ("role", "password") if k in body})
+        user = users_service.update_user(name, {k: body[k] for k in ("role", "password", "email", "display_name", "access", "ms365")
+                                                if k in body})
     except UserError as e:
         return _user_error(e)
     if user is None:
@@ -451,6 +503,57 @@ def users_delete(name):
     if not users_service.delete_user(name):
         return jsonify({"error": "not found"}), 404
     return jsonify({"status": "ok"})
+
+
+@app.get("/users")
+def users_page():
+    """หน้า User Management (admin): ผู้ใช้ + สิทธิ์รายหน้า Central / Deploy Manager + MS365 + log การเข้าใช้"""
+    return send_from_directory(STATIC_DIR, "users.html")
+
+
+@app.get("/api/ms365")
+def ms365_get():
+    return jsonify(users_service.get_ms365())
+
+
+@app.put("/api/ms365")
+def ms365_put():
+    body = _json_body()
+    if body is None:
+        return jsonify({"error": "json_required"}), 415
+    try:
+        return jsonify(users_service.update_ms365(body))
+    except UserError as e:
+        return _user_error(e)
+
+
+ACCESS_ACTIONS = ("login", "logout", "deploy.login", "deploy.logout", "deploy.view", "deploy.sso")
+
+
+@app.get("/api/access-log")
+def access_log():
+    """การเข้าใช้: login / logout ของ Central + Deploy Manager (login / SSO / เปิดหน้า)  ?user= ?system=central|deploy"""
+    who = (request.args.get("user") or "").strip()
+    system = request.args.get("system") or ""
+    try:
+        limit = max(1, min(1000, int(request.args.get("limit") or 300)))
+    except ValueError:
+        limit = 300
+    out = []
+    for e in audit_service.read_entries("activity", limit=10000):
+        a = e.get("action") or ""
+        if a not in ACCESS_ACTIONS:
+            continue
+        if system == "deploy" and not a.startswith("deploy."):
+            continue
+        if system == "central" and a.startswith("deploy."):
+            continue
+        if who and str(e.get("user") or "") != who:
+            continue
+        out.append(e)
+        if len(out) >= limit:
+            break
+    return jsonify({"entries": out})
 
 
 # ============================================================
@@ -1709,8 +1812,149 @@ def ui_links():
         port = int(os.environ.get("DEPLOY_MANAGER_PORT") or 8091)
     except ValueError:
         port = 8091
+    allowed = bool(_access_of(session.get("username", ""))["deploy"])
     return jsonify({"deploy_manager": {"enabled": "deploy-manager" in profiles, "port": port,
-                                        "url": os.environ.get("DEPLOY_MANAGER_URL", "").strip()}})
+                                        "url": os.environ.get("DEPLOY_MANAGER_URL", "").strip(),
+                                        "allowed": allowed, "sso": "/deploy/sso"}})
+
+
+# ============================================================
+# Single sign-on ไป Deploy Manager: ผู้ใช้คนเดียวกัน (users.json) · สิทธิ์ = access.deploy
+#   /deploy/sso -> ticket (HMAC ด้วย DEPLOY_CENTRAL_TOKEN · อายุ 60 วิ · ใช้ได้ครั้งเดียว) -> <Deploy Manager>/#sso=<ticket>
+#   Deploy Manager ส่ง ticket กลับมาที่ /api/internal/sso-redeem (header X-Central-Token) -> ได้ข้อมูลผู้ใช้
+#   หน้า login ของ Deploy Manager ตรวจ user / รหัสของ central ที่ /api/internal/auth
+# ============================================================
+
+SSO_TTL = 60
+SSO_USED_FILE = os.path.join(STATE_DIR, "sso-used.json")
+
+
+def _sso_sign(payload):
+    import base64
+    import hashlib
+    import hmac
+    raw = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).decode().rstrip("=")
+    sig = hmac.new(os.environ.get("DEPLOY_CENTRAL_TOKEN", "").encode(), raw.encode(), hashlib.sha256).hexdigest()
+    return f"{raw}.{sig}"
+
+
+def _sso_verify(ticket):
+    """ถูกต้อง + ยังไม่หมดอายุ + ยังไม่เคยใช้ -> payload ไม่งั้น None"""
+    import base64
+    import fcntl
+    import hashlib
+    import hmac
+    key = os.environ.get("DEPLOY_CENTRAL_TOKEN", "")
+    if not key or "." not in (ticket or ""):
+        return None
+    raw, sig = ticket.rsplit(".", 1)
+    want = hmac.new(key.encode(), raw.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(want, sig):
+        return None
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+    except ValueError:
+        return None
+    now = time.time()
+    if not isinstance(payload, dict) or payload.get("exp", 0) < now:
+        return None
+    os.makedirs(STATE_DIR, exist_ok=True)
+    with open(SSO_USED_FILE + ".lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with open(SSO_USED_FILE) as f:
+                used = json.load(f)
+        except (OSError, ValueError):
+            used = {}
+        used = {k: v for k, v in used.items() if v > now} if isinstance(used, dict) else {}
+        if payload.get("n") in used:
+            return None
+        used[payload.get("n")] = payload["exp"]
+        tmp = SSO_USED_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(used, f)
+        os.replace(tmp, SSO_USED_FILE)
+    return payload
+
+
+def _deploy_base():
+    url = os.environ.get("DEPLOY_MANAGER_URL", "").strip()
+    if url:
+        return url.rstrip("/") + "/"
+    try:
+        port = int(os.environ.get("DEPLOY_MANAGER_PORT") or 8091)
+    except ValueError:
+        port = 8091
+    proto = (request.headers.get("X-Forwarded-Proto") or request.scheme or "http").split(",")[0].strip()
+    host = (request.headers.get("X-Forwarded-Host") or request.host).split(",")[0].strip()
+    hostname = host.rsplit(":", 1)[0] if not host.endswith("]") else host
+    return f"{proto}://{hostname}:{port}/"
+
+
+@app.get("/deploy/sso")
+def deploy_sso():
+    """เปิด Deploy Manager ด้วยบัญชีที่ล็อกอิน Central อยู่ (?host=<เครื่อง> เปิดที่เครื่องนั้น)"""
+    import secrets
+    name = session.get("username", "")
+    prof = users_service.profile(name, AUTH_USERNAME)
+    if not prof or not prof["access"]["deploy"]:
+        audit("deploy.sso", None, ok=False, status=403, details={"reason": "ไม่มีสิทธิ์ Deploy Manager"})
+        nxt = _first_page(name)
+        return redirect(nxt if nxt != "/deploy/sso" else "/no-access")
+    if not os.environ.get("DEPLOY_CENTRAL_TOKEN"):
+        return jsonify({"error": "ยังไม่ได้ตั้ง DEPLOY_CENTRAL_TOKEN ใน docker/.env (รัน cm-update)"}), 503
+    ticket = _sso_sign({"u": name, "n": secrets.token_urlsafe(12), "exp": int(time.time()) + SSO_TTL})
+    host = (request.args.get("host") or "").strip()[:120]
+    audit("deploy.sso", host or None, ok=True, status=302)
+    frag = f"sso={ticket}" + (f"&host={quote(host)}" if host else "")
+    return redirect(f"{_deploy_base()}#{frag}")
+
+
+def _deploy_profile_json(prof):
+    return jsonify({"user": prof})
+
+
+@app.post("/api/internal/sso-redeem")
+def internal_sso_redeem():
+    if not _deploy_token_ok():
+        return jsonify({"error": "forbidden"}), 403
+    payload = _sso_verify(str((request.get_json(silent=True) or {}).get("ticket") or ""))
+    prof = users_service.profile(payload["u"], AUTH_USERNAME) if payload else None
+    if not prof or not prof["access"]["deploy"]:
+        return jsonify({"error": "invalid_ticket"}), 401
+    audit("deploy.login", None, ok=True, status=200, user=prof["username"], role=prof["role"], details={"method": "sso"})
+    return _deploy_profile_json(prof)
+
+
+@app.post("/api/internal/auth")
+def internal_auth():
+    """หน้า login ของ Deploy Manager: ตรวจ user / รหัสผ่านของ central"""
+    if not _deploy_token_ok():
+        return jsonify({"error": "forbidden"}), 403
+    d = request.get_json(silent=True) or {}
+    name = str(d.get("username") or "").strip()
+    ip = str(d.get("ip") or "")[:64]
+    role = check_credentials(name, str(d.get("password") or ""))
+    prof = users_service.profile(name, AUTH_USERNAME) if role else None
+    if not prof:
+        audit("deploy.login", None, ok=False, status=401, user=name[:64], role="", details={"method": "password", "client_ip": ip})
+        return jsonify({"error": "invalid_credentials"}), 401
+    if not prof["access"]["deploy"]:
+        audit("deploy.login", None, ok=False, status=403, user=name, role=prof["role"], details={"reason": "ไม่มีสิทธิ์ Deploy Manager"})
+        return jsonify({"error": "no_access"}), 403
+    audit("deploy.login", None, ok=True, status=200, user=name, role=prof["role"], details={"method": "password", "client_ip": ip})
+    return _deploy_profile_json(prof)
+
+
+@app.get("/api/internal/user")
+def internal_user():
+    """ข้อมูล / สิทธิ์ล่าสุดของผู้ใช้ (Deploy Manager เรียกตอนเปิดหน้า -> ลด / ถอนสิทธิ์มีผลทันที)"""
+    if not _deploy_token_ok():
+        return jsonify({"error": "forbidden"}), 403
+    prof = users_service.profile(str(request.args.get("username") or ""), AUTH_USERNAME)
+    if not prof:
+        return jsonify({"error": "not found"}), 404
+    return _deploy_profile_json(prof)
 
 
 @app.get("/api/agent-info")

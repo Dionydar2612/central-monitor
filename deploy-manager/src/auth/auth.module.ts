@@ -1,8 +1,10 @@
-import { Module } from '@nestjs/common';
+import { Global, Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+import { CentralClientService } from './central-client.service';
 
+@Global()
 @Module({
   imports: [
     JwtModule.register({
@@ -11,7 +13,7 @@ import { AuthService } from './auth.service';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService],
-  exports: [JwtModule],
+  providers: [AuthService, CentralClientService],
+  exports: [JwtModule, CentralClientService],
 })
 export class AuthModule {}

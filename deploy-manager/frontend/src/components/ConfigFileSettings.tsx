@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { apiFetch } from '../api/client';
 import {
   addConfigFile,
+  importFromCompose,
   listServiceConfigsForTarget,
   removeConfigFile,
   type ServiceConfigData,
@@ -12,7 +13,12 @@ interface Target {
   id: number;
   name: string;
   host: string;
+  composeFilePath?: string | null;
+  source?: string;
 }
+
+// ดึงอัตโนมัติครั้งเดียวต่อเครื่อง (ต่อการเปิดหน้า) เมื่อยังไม่มีรายการ
+const autoImported = new Set<number>();
 
 function ConfigFileSettings() {
   const [targets, setTargets] = useState<Target[]>([]);
@@ -24,6 +30,9 @@ function ConfigFileSettings() {
   const [newServiceName, setNewServiceName] = useState('');
   const [newLabel, setNewLabel] = useState('');
   const [newFilePath, setNewFilePath] = useState('');
+  const [note, setNote] = useState('');
+  const [importing, setImporting] = useState(false);
+  const target = targets.find((t) => t.id === targetId);
 
   useEffect(() => {
     apiFetch('/targets').then((data: Target[]) => {
@@ -44,10 +53,32 @@ function ConfigFileSettings() {
     try {
       const data = await listServiceConfigsForTarget(targetId);
       setConfigs(data);
+      const t = targets.find((x) => x.id === targetId);
+      if (!data.length && t?.composeFilePath && !autoImported.has(targetId)) {
+        autoImported.add(targetId);
+        await handleImport();
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setLoading(false);
+    }
+  }
+
+  // เครื่อง + compose จาก Central / หน้า Hosts -> service + ไฟล์ config (compose, env_file, ไฟล์ที่ bind mount)
+  async function handleImport() {
+    if (targetId === null) return;
+    setImporting(true);
+    setError('');
+    setNote('');
+    try {
+      const r = await importFromCompose(targetId);
+      setNote(`ดึงจาก ${r.compose}: ${r.services} service · เพิ่ม ${r.added} ไฟล์`);
+      setConfigs(await listServiceConfigsForTarget(targetId));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setImporting(false);
     }
   }
 
@@ -76,7 +107,7 @@ function ConfigFileSettings() {
 
   return (
     <div className="card dm-view">
-      <h2>Config Files (admin)</h2>
+      <h2>Config Files</h2>
 
       <div style={{ display: 'flex', gap: 12, marginBottom: 20, alignItems: 'center' }}>
         <select value={targetId ?? ''} onChange={(e) => setTargetId(rememberTarget(Number(e.target.value)))}>
@@ -89,9 +120,18 @@ function ConfigFileSettings() {
         <button onClick={refresh} disabled={loading}>
           {loading ? 'กำลังโหลด...' : 'รีเฟรช'}
         </button>
+        <button onClick={handleImport} disabled={importing || !target?.composeFilePath} title={target?.composeFilePath || 'เลือก compose ในหน้า Hosts ก่อน'}>
+          {importing ? 'กำลังดึง...' : 'ดึงจาก compose'}
+        </button>
+        {target && (
+          <small style={{ color: 'var(--mut)' }}>
+            {target.source === 'central' ? 'เครื่องจาก Central Monitor' : 'เพิ่มเอง'} · compose: {target.composeFilePath || '-'}
+          </small>
+        )}
       </div>
 
       {error && <div style={{ color: '#e5484d', marginBottom: 12 }}>{error}</div>}
+      {note && <div style={{ color: '#0a9a60', marginBottom: 12 }}>{note}</div>}
 
       {configs.map((config) => (
         <div key={config.id} style={{ border: '1px solid var(--line)', borderRadius: 6, padding: 16, marginBottom: 16 }}>

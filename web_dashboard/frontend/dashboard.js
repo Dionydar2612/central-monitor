@@ -1612,14 +1612,14 @@ function deployLink(w) {
     const show = base => {
         const ok = !!(w && base && w.os !== "windows" && w.kind !== "agent");
         a.hidden = sep.hidden = !ok;
-        if (ok) a.href = `${base}#host=${encodeURIComponent(w.web)}`;
+        if (ok) a.href = `${base}?host=${encodeURIComponent(w.web)}`;     /* /deploy/sso?host= -> Deploy Manager ด้วยผู้ใช้เดียวกัน */
     };
     if (DM_LINKS) return show(DM_LINKS.base);
     show("");
     DM_LINKS = { base: "" };
     apiGet("/api/links").then(d => {
         const m = (d && d.deploy_manager) || {};
-        DM_LINKS.base = m.enabled ? (m.url || `${location.protocol}//${location.hostname}:${m.port || 8091}/`) : "";
+        DM_LINKS.base = m.enabled && m.allowed ? (m.sso || "/deploy/sso") : "";
         show(DM_LINKS.base);
     }).catch(() => { /* ไม่แสดงลิงก์ */ });
 }

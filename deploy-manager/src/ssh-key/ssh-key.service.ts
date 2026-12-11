@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as sshpk from 'sshpk';
 import { PrismaService } from '../prisma/prisma.service';
+import { CentralClientService } from '../auth/central-client.service';
 
 const ALGORITHM = 'aes-256-gcm';
 const VALID_SUDO_MODES = ['none', 'nopasswd', 'password'];
@@ -37,7 +38,98 @@ function decrypt(payload: string): string {
 
 @Injectable()
 export class SshKeyService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private central: CentralClientService,
+  ) {}
+
+  // ---------------------------------------------------------------
+  // เลือก key ที่ใช้กับแต่ละเครื่อง (My SSH Keys): ของตัวเอง / ของผู้ใช้คนอื่น / ของ Central Monitor
+  //   ไม่ได้เลือก = key ของตัวเอง ไม่มีก็ใช้ key ของ Central (ถ้าเปิดไว้)
+  //   เลือกผู้ใช้อื่นแต่เขาลบ key ไปแล้ว -> กลับไปใช้ของตัวเอง / Central
+  // ---------------------------------------------------------------
+  private async effectiveRecord(userId: number, targetId: number) {
+    const choice = await this.prisma.sshKeyChoice.findUnique({ where: { userId_targetId: { userId, targetId } } });
+    if (choice?.source === 'central') return null;
+    if (choice?.source === 'user' && choice.sourceUserId) {
+      const rec = await this.prisma.sshKey.findUnique({
+        where: { userId_targetId: { userId: choice.sourceUserId, targetId } },
+      });
+      if (rec) return rec;
+    }
+    return this.prisma.sshKey.findUnique({ where: { userId_targetId: { userId, targetId } } });
+  }
+
+  // ผู้ใช้ทุกคนที่มี key ของเครื่องนี้ + key ของ Central + ตัวเลือกปัจจุบัน (ไม่ส่ง private key)
+  async sourcesForTarget(userId: number, targetId: number) {
+    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
+    if (!target) throw new NotFoundException('Target machine not found');
+    const keys = await this.prisma.sshKey.findMany({
+      where: { targetId },
+      select: { userId: true, fingerprint: true, sudoMode: true, updatedAt: true,
+                user: { select: { email: true, displayName: true, centralUsername: true } } },
+      orderBy: { userId: 'asc' },
+    });
+    const choice = await this.prisma.sshKeyChoice.findUnique({ where: { userId_targetId: { userId, targetId } } });
+    const eff = await this.effectiveRecord(userId, targetId);
+    return {
+      targetId,
+      choice: choice ? { source: choice.source, userId: choice.sourceUserId } : { source: 'own', userId: null },
+      using: eff ? { source: eff.userId === userId ? 'own' : 'user', userId: eff.userId, fingerprint: eff.fingerprint }
+                 : { source: 'central', userId: null, fingerprint: this.centralKeyInfo().fingerprint ?? null },
+      central: this.centralKeyInfo(),
+      keys: keys.map((k) => ({
+        userId: k.userId,
+        name: k.user.centralUsername || k.user.displayName || k.user.email,
+        email: k.user.email,
+        fingerprint: k.fingerprint,
+        sudoMode: k.sudoMode,
+        updatedAt: k.updatedAt,
+        mine: k.userId === userId,
+      })),
+    };
+  }
+
+  async listChoices(userId: number) {
+    const rows = await this.prisma.sshKeyChoice.findMany({ where: { userId } });
+    const ids = rows.map((r) => r.sourceUserId).filter((x): x is number => !!x);
+    const users = await this.prisma.user.findMany({ where: { id: { in: ids } } });
+    const name = (id: number | null) => {
+      const u = users.find((x) => x.id === id);
+      return u ? u.centralUsername || u.displayName || u.email : null;
+    };
+    return rows.map((r) => ({ targetId: r.targetId, source: r.source, userId: r.sourceUserId, name: name(r.sourceUserId) }));
+  }
+
+  async setChoice(jwtUser: { sub: number; username?: string; email?: string }, targetId: number, source: string, sourceUserId?: number | null) {
+    const userId = jwtUser.sub;
+    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
+    if (!target) throw new NotFoundException('Target machine not found');
+    if (!['own', 'central', 'user'].includes(source)) throw new BadRequestException('source ต้องเป็น own / central / user');
+    let detail = source;
+    if (source === 'central' && !this.centralKeyInfo().enabled) throw new BadRequestException('ไม่ได้เปิดใช้ key ของ Central Monitor');
+    if (source === 'user') {
+      if (!sourceUserId) throw new BadRequestException('ต้องเลือกผู้ใช้เจ้าของ key');
+      const rec = await this.prisma.sshKey.findUnique({
+        where: { userId_targetId: { userId: sourceUserId, targetId } },
+        include: { user: true },
+      });
+      if (!rec) throw new BadRequestException('ผู้ใช้นี้ยังไม่มี key ของเครื่องนี้');
+      if (sourceUserId === userId) source = 'own';
+      else detail = `user ${rec.user.centralUsername || rec.user.email} (${rec.fingerprint})`;
+    }
+    if (source === 'own') {
+      await this.prisma.sshKeyChoice.deleteMany({ where: { userId, targetId } });
+    } else {
+      await this.prisma.sshKeyChoice.upsert({
+        where: { userId_targetId: { userId, targetId } },
+        update: { source, sourceUserId: source === 'user' ? sourceUserId : null },
+        create: { userId, targetId, source, sourceUserId: source === 'user' ? sourceUserId : null },
+      });
+    }
+    this.central.event({ user: jwtUser.username || jwtUser.email || '', action: 'sshkey.choose', ok: true, target: target.name, detail: `ใช้ key: ${detail}` });
+    return this.sourcesForTarget(userId, targetId);
+  }
 
   async upsertKeyForTarget(
     userId: number,
@@ -161,10 +253,12 @@ export class SshKeyService {
 
   // Internal use only (terminal/build/compose exec services) — never exposed via a controller
   async getDecryptedPrivateKeyForUserAndTarget(userId: number, targetId: number): Promise<string> {
-    const record = await this.prisma.sshKey.findUnique({
-      where: { userId_targetId: { userId, targetId } },
-    });
+    const choice = await this.prisma.sshKeyChoice.findUnique({ where: { userId_targetId: { userId, targetId } } });
+    const record = await this.effectiveRecord(userId, targetId);
     if (!record) {
+      if (choice?.source === 'central' && !this.centralKeyPath()) {
+        throw new BadRequestException('เลือกใช้ key ของ Central Monitor แต่ไม่ได้เปิดใช้ (DEPLOY_USE_CENTRAL_KEY)');
+      }
       const central = this.centralKeyPath();
       if (central) return fs.readFileSync(central, 'utf8');
       throw new BadRequestException('No SSH key registered for this user on this target');
@@ -173,9 +267,7 @@ export class SshKeyService {
   }
 
   async getSudoPrefixForUserAndTarget(userId: number, targetId: number): Promise<string> {
-    const record = await this.prisma.sshKey.findUnique({
-      where: { userId_targetId: { userId, targetId } },
-    });
+    const record = await this.effectiveRecord(userId, targetId);
     if (!record) return '';
     if (record.sudoMode === 'nopasswd') return 'sudo -n ';
     if (record.sudoMode === 'password') return 'sudo -S -p "" ';
@@ -186,9 +278,7 @@ export class SshKeyService {
     userId: number,
     targetId: number,
   ): Promise<string | null> {
-    const record = await this.prisma.sshKey.findUnique({
-      where: { userId_targetId: { userId, targetId } },
-    });
+    const record = await this.effectiveRecord(userId, targetId);
     if (!record?.encryptedSudoPassword) return null;
     return decrypt(record.encryptedSudoPassword);
   }

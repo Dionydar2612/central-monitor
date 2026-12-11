@@ -315,6 +315,71 @@ export class ServiceConfigService {
     return file;
   }
 
+  // Config Files เบื้องต้นจาก Central: เครื่อง (ซิงก์จาก Central) + compose ที่เลือกไว้ในหน้า Hosts
+  //   docker compose config --format json บนเครื่องปลายทาง -> ทุก service: ไฟล์ compose + env_file + ไฟล์ config ที่ bind mount
+  //   เพิ่มเฉพาะที่ยังไม่มี (ไม่ลบ / ไม่ทับที่ตั้งเอง)
+  async importFromCompose(jwtUser: { sub: number; username?: string; email?: string }, targetId: number) {
+    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
+    if (!target) throw new NotFoundException('Target machine not found');
+    if (!target.composeFilePath) {
+      throw new BadRequestException('ยังไม่ได้เลือก compose ของเครื่องนี้ (หน้า Hosts > เลือก compose)');
+    }
+    const conn = await this.connectionParams(jwtUser.sub, targetId);
+    const compose = target.composeFilePath;
+    const dir = compose.slice(0, compose.lastIndexOf('/')) || '/';
+    const result = await this.sshExecService.exec({
+      host: conn.host,
+      port: conn.port,
+      username: conn.username,
+      privateKey: conn.privateKey,
+      command: `${conn.sudoPrefix}docker compose -f ${shQuote(compose)} config --format json; echo; ` +
+        `if [ -f ${shQuote(dir + '/.env')} ]; then echo HAS_DOTENV; fi`,
+      sudoPassword: conn.sudoPassword,
+    });
+    const out = result.stdout;
+    const start = out.indexOf('{');
+    const end = out.lastIndexOf('}');
+    let cfg: { services?: Record<string, { env_file?: (string | { path: string })[]; volumes?: { type?: string; source?: string }[] }> };
+    try {
+      cfg = JSON.parse(out.slice(start, end + 1));
+    } catch {
+      throw new BadRequestException(`อ่าน compose ไม่ได้: ${(result.stderr.trim() || out.trim() || 'unknown error').slice(0, 500)}`);
+    }
+    const CONFIG_EXT = /\.(env|conf|cfg|cnf|ini|ya?ml|json|properties|toml|xml|php|js|sh)$|(^|\/)\.env[^/]*$/i;
+    const base = (f: string) => f.slice(f.lastIndexOf('/') + 1) || f;
+    let services = 0;
+    let added = 0;
+    for (const [name, svc] of Object.entries(cfg.services ?? {})) {
+      const files: { label: string; path: string }[] = [{ label: base(compose), path: compose }];
+      if (out.includes('HAS_DOTENV')) files.push({ label: '.env (project)', path: `${dir}/.env` });
+      for (const e of svc.env_file ?? []) {
+        const path = typeof e === 'string' ? e : e?.path;
+        if (path) files.push({ label: base(path), path });
+      }
+      for (const v of svc.volumes ?? []) {
+        if (v.type === 'bind' && v.source && CONFIG_EXT.test(v.source)) files.push({ label: base(v.source), path: v.source });
+      }
+      const existing = await this.prisma.serviceConfig.findUnique({
+        where: { targetId_serviceName: { targetId, serviceName: name } },
+        include: { files: true },
+      });
+      const usedLabels = new Set(existing?.files.map((f) => f.label) ?? []);
+      const usedPaths = new Set(existing?.files.map((f) => f.filePath) ?? []);
+      services++;
+      for (const f of files) {
+        if (usedPaths.has(f.path)) continue;
+        let label = f.label.slice(0, 80);
+        for (let i = 2; usedLabels.has(label); i++) label = `${f.label.slice(0, 76)} (${i})`;
+        await this.addFile(targetId, name, label, f.path);
+        usedLabels.add(label);
+        usedPaths.add(f.path);
+        added++;
+      }
+    }
+    if (!services) throw new BadRequestException('ไม่พบ service ใน compose');
+    return { services, added, compose };
+  }
+
   private async connectionParams(userId: number, targetId: number) {
     const target = await this.prisma.target.findUnique({ where: { id: targetId } });
     if (!target) throw new NotFoundException('Target machine not found');

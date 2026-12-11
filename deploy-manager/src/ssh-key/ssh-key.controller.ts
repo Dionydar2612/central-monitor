@@ -1,9 +1,11 @@
-import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
-import { CreateSshKeyDto } from './dto/create-ssh-key.dto';
+import { CreateSshKeyDto, KeyChoiceDto } from './dto/create-ssh-key.dto';
 import { SshKeyService } from './ssh-key.service';
+import { Page } from '../auth/decorators/page.decorator';
 
+@Page('ssh-key', 'hosts')
 @Controller('ssh-keys')
 export class SshKeyController {
   constructor(private sshKeyService: SshKeyService) {}
@@ -42,6 +44,22 @@ export class SshKeyController {
   @Delete('me/:targetId')
   deleteOwnKey(@CurrentUser() user: any, @Param('targetId') targetId: string) {
     return this.sshKeyService.deleteOwnKeyForTarget(user.sub, Number(targetId));
+  }
+
+  // ใช้ key ของใครกับเครื่องนี้ (ของตัวเอง / ผู้ใช้อื่น / Central)
+  @Get('choices')
+  listChoices(@CurrentUser() user: any) {
+    return this.sshKeyService.listChoices(user.sub);
+  }
+
+  @Get('sources/:targetId')
+  sources(@CurrentUser() user: any, @Param('targetId') targetId: string) {
+    return this.sshKeyService.sourcesForTarget(user.sub, Number(targetId));
+  }
+
+  @Put('choice/:targetId')
+  setChoice(@CurrentUser() user: any, @Param('targetId') targetId: string, @Body() dto: KeyChoiceDto) {
+    return this.sshKeyService.setChoice(user, Number(targetId), dto.source, dto.userId ?? null);
   }
 
   @Roles('ADMIN')

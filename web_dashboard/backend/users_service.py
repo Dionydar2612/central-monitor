@@ -17,7 +17,13 @@ role (เรียงจากสิทธิ์น้อย -> มาก)
     ยังใช้ได้เสมอและเป็น admin  -> กันล็อกตัวเองออกจากระบบ (ลืมรหัสผู้ใช้อื่นก็ยังเข้าได้)
     สร้างผู้ใช้ชื่อเดียวกับบัญชีนี้ใน users.json ไม่ได้
 
-ใช้โดย: auth.py (ตรวจรหัส), api.py (/api/users*, ตรวจสิทธิ์ทุก request)
+สิทธิ์รายหน้า (access) - admin เลือกให้แต่ละคนเข้าหน้าไหนได้ (role admin = ทุกหน้าเสมอ)
+    access.central   หน้า Central Monitor (CENTRAL_PAGES)  ไม่ตั้ง = ทุกหน้า ยกเว้น User Analytics
+    access.deploy    หน้า Deploy Manager (DEPLOY_PAGES)    ไม่ตั้ง = เข้า Deploy Manager ไม่ได้
+    ผู้ใช้คนเดียวกันทั้ง 2 ระบบ: Deploy Manager ตรวจรหัส / SSO ผ่าน central (api.py /api/internal/*) แล้วใช้ access.deploy
+    email / display_name / ms365 (เปิด login ด้วย Microsoft 365 + อีเมลที่ผูก) เก็บไว้ในผู้ใช้คนเดียวกัน
+
+ใช้โดย: auth.py (ตรวจรหัส), api.py (/api/users*, ตรวจสิทธิ์ทุก request, SSO ของ Deploy Manager)
 """
 
 import base64
@@ -40,6 +46,39 @@ ROLES = ("viewer", "operator", "admin")
 ROLE_LEVEL = {r: i for i, r in enumerate(ROLES)}
 
 USERNAME_RE = re.compile(r"^[A-Za-z0-9_.@-]{2,40}$")
+EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,190}\.[^@\s]{2,}$")
+
+# หน้า Central Monitor: (key, ชื่อ, path ของหน้าเว็บ)
+CENTRAL_PAGES = (
+    ("dashboard", "Dashboard", "/"),
+    ("events", "Events / Sensors", "/events"),
+    ("sensor", "Sensor", "/sensor"),
+    ("apps", "Apps & Web", "/apps"),
+    ("network", "Network & Security", "/network"),
+    ("ntp", "NTP", "/ntp"),
+    ("analytics", "User Analytics", "/analytics"),
+    ("settings", "Settings", "/settings"),
+)
+# หน้า Deploy Manager: (key, ชื่อ, หน้าสำหรับ admin เดิม)
+DEPLOY_PAGES = (
+    ("build", "Build Image", False),
+    ("terminal", "Terminal View", False),
+    ("containers", "Container Status", False),
+    ("images", "Docker Images", False),
+    ("error-logs", "Error Logs", False),
+    ("hosts", "Hosts", False),
+    ("ssh-key", "My SSH Keys", False),
+    ("config-files", "Config Files", True),
+    ("log-folders", "Log Folders", True),
+    ("audit-log", "Audit Log", True),
+    ("system-backup", "System Backup", True),
+)
+CENTRAL_KEYS = tuple(k for k, _, _ in CENTRAL_PAGES)
+DEPLOY_KEYS = tuple(k for k, _, _ in DEPLOY_PAGES)
+DEFAULT_CENTRAL = tuple(k for k in CENTRAL_KEYS if k != "analytics")
+PAGE_BY_PATH = {path: k for k, _, path in CENTRAL_PAGES}
+PAGE_BY_PATH.update({"/index.html": "dashboard", "/events.html": "events", "/sensor.html": "sensor", "/apps.html": "apps",
+                     "/network.html": "network", "/ntp.html": "ntp", "/analytics.html": "analytics", "/settings.html": "settings"})
 MIN_PASSWORD = 8
 ITERATIONS = 200_000
 
@@ -112,9 +151,75 @@ def _save(users):
     os.replace(tmp, USERS_FILE)
 
 
+def effective_access(role, u):
+    """หน้าที่เข้าได้จริง {central: [...], deploy: [...]} (admin = ทุกหน้า)"""
+    if role == "admin":
+        return {"central": list(CENTRAL_KEYS), "deploy": list(DEPLOY_KEYS)}
+    acc = (u or {}).get("access") or {}
+    c = acc.get("central")
+    d = acc.get("deploy")
+    return {"central": [k for k in CENTRAL_KEYS if k in (c if isinstance(c, list) else DEFAULT_CENTRAL)],
+            "deploy": [k for k in DEPLOY_KEYS if isinstance(d, list) and k in d]}
+
+
 def _public(name, u):
+    ms = u.get("ms365") or {}
     return {"username": name, "role": u.get("role"), "created_at": u.get("created_at"),
-            "updated_at": u.get("updated_at"), "last_login": u.get("last_login")}
+            "updated_at": u.get("updated_at"), "last_login": u.get("last_login"),
+            "email": u.get("email") or "", "display_name": u.get("display_name") or "",
+            "access": effective_access(u.get("role"), u),
+            "ms365": {"enabled": bool(ms.get("enabled")), "email": ms.get("email") or ""}}
+
+
+def _clean_profile(data, errors, current=None):
+    """ช่องเพิ่มเติม: email / display_name / access / ms365 -> dict ที่จะเก็บ (เฉพาะช่องที่ส่งมา)"""
+    out = {}
+    if "email" in data:
+        email = str(data.get("email") or "").strip()
+        if email and not EMAIL_RE.match(email):
+            errors["email"] = "อีเมลไม่ถูกต้อง"
+        out["email"] = email
+    if "display_name" in data:
+        out["display_name"] = str(data.get("display_name") or "").strip()[:80]
+    if "access" in data:
+        acc = data.get("access") or {}
+        if not isinstance(acc, dict):
+            errors["access"] = "access ไม่ถูกต้อง"
+        else:
+            cur = dict((current or {}).get("access") or {})
+            for part, keys in (("central", CENTRAL_KEYS), ("deploy", DEPLOY_KEYS)):
+                if part in acc:
+                    v = acc.get(part)
+                    if not isinstance(v, list) or any(x not in keys for x in v):
+                        errors["access"] = f"หน้าที่เลือกใน {part} ไม่ถูกต้อง"
+                    else:
+                        cur[part] = [k for k in keys if k in v]
+            out["access"] = cur
+    if "ms365" in data:
+        ms = data.get("ms365") or {}
+        email = str(ms.get("email") or "").strip()
+        if email and not EMAIL_RE.match(email):
+            errors["ms365"] = "อีเมล Microsoft 365 ไม่ถูกต้อง"
+        out["ms365"] = {"enabled": bool(ms.get("enabled")), "email": email}
+    return out
+
+
+def profile(name, builtin_admin=None):
+    """ข้อมูลผู้ใช้ที่ใช้ร่วมกับ Deploy Manager (SSO / login) · ไม่มีผู้ใช้ -> None · ไม่มีรหัสผ่าน"""
+    if builtin_admin and name == builtin_admin:
+        return {"username": name, "role": "admin", "email": "", "display_name": name,
+                "access": effective_access("admin", None), "ms365": {"enabled": False, "email": ""}}
+    u = _load().get(str(name))
+    if not u or u.get("role") not in ROLES:
+        return None
+    p = _public(name, u)
+    return {k: p[k] for k in ("username", "role", "email", "display_name", "access", "ms365")}
+
+
+def can_access(name, role, part, key, builtin_admin=None):
+    if role == "admin" or (builtin_admin and name == builtin_admin):
+        return True
+    return key in effective_access(role, _load().get(str(name)))[part]
 
 
 # ------------------------------------------------------------------
@@ -160,6 +265,7 @@ def add_user(data, reserved_name):
     if role not in ROLES:
         errors["role"] = "role ต้องเป็น viewer / operator / admin"
     _check_password(data.get("password"), errors)
+    extra = _clean_profile(data, errors)
     if errors:
         raise UserError(errors)
     with _locked():
@@ -168,24 +274,26 @@ def add_user(data, reserved_name):
             raise UserError({"username": "มีผู้ใช้นี้แล้ว"})
         now = int(time.time())
         users[name] = {"role": role, "password": hash_password(data["password"]),
-                       "created_at": now, "updated_at": now}
+                       "created_at": now, "updated_at": now, **extra}
         _save(users)
         return _public(name, users[name])
 
 
 def update_user(name, data):
-    """แก้ role และ/หรือ รหัสผ่าน (ส่งเฉพาะช่องที่ต้องการแก้)  ไม่มีผู้ใช้ -> None"""
+    """แก้ role / รหัสผ่าน / email / display_name / access / ms365 (ส่งเฉพาะช่องที่ต้องการแก้)  ไม่มีผู้ใช้ -> None"""
     errors = {}
     if "role" in data and data["role"] not in ROLES:
         errors["role"] = "role ต้องเป็น viewer / operator / admin"
     if data.get("password"):
         _check_password(data["password"], errors)
-    if errors:
-        raise UserError(errors)
     with _locked():
         users = _load()
         if name not in users:
             return None
+        extra = _clean_profile(data, errors, users[name])
+        if errors:
+            raise UserError(errors)
+        users[name].update(extra)
         if "role" in data:
             users[name]["role"] = data["role"]
         if data.get("password"):
@@ -203,3 +311,58 @@ def delete_user(name):
         del users[name]
         _save(users)
         return True
+
+
+# ------------------------------------------------------------------
+# Microsoft 365 / Entra ID (ย้ายมาจาก Deploy Manager) - เก็บค่าไว้ล่วงหน้า ยังไม่มีขั้นตอน login ด้วย MS365
+#   data/state/ms365.json (mode 600) · client secret ไม่ส่งกลับไปหน้าเว็บ (ส่งว่าง = คงค่าเดิม)
+# ------------------------------------------------------------------
+
+MS365_FILE = os.path.join(STATE_DIR, "ms365.json")
+GUID_RE = re.compile(r"^[0-9a-fA-F-]{36}$")
+
+
+def get_ms365():
+    try:
+        with open(MS365_FILE) as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    return {"enabled": bool(d.get("enabled")), "tenant_id": d.get("tenant_id") or "", "client_id": d.get("client_id") or "",
+            "redirect_uri": d.get("redirect_uri") or "", "has_secret": bool(d.get("client_secret")),
+            "updated_at": d.get("updated_at")}
+
+
+def update_ms365(data):
+    errors = {}
+    tenant = str(data.get("tenant_id") or "").strip()
+    client = str(data.get("client_id") or "").strip()
+    redirect = str(data.get("redirect_uri") or "").strip()
+    if tenant and not (GUID_RE.match(tenant) or re.match(r"^[A-Za-z0-9.-]{3,100}$", tenant)):
+        errors["tenant_id"] = "Tenant ID เป็น GUID หรือโดเมน เช่น contoso.onmicrosoft.com"
+    if client and not GUID_RE.match(client):
+        errors["client_id"] = "Client ID เป็น GUID"
+    if redirect and not re.match(r"^https?://\S+$", redirect):
+        errors["redirect_uri"] = "Redirect URI ต้องขึ้นต้นด้วย http:// หรือ https://"
+    if data.get("enabled") and not (tenant and client):
+        errors["enabled"] = "เปิดใช้ต้องกรอก Tenant ID และ Client ID"
+    if errors:
+        raise UserError(errors)
+    with _locked():
+        try:
+            with open(MS365_FILE) as f:
+                old = json.load(f)
+        except (OSError, ValueError):
+            old = {}
+        secret = str(data.get("client_secret") or "").strip() or (old.get("client_secret") if isinstance(old, dict) else "") or ""
+        if data.get("clear_secret"):
+            secret = ""
+        d = {"enabled": bool(data.get("enabled")), "tenant_id": tenant, "client_id": client, "client_secret": secret,
+             "redirect_uri": redirect, "updated_at": int(time.time())}
+        tmp = MS365_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(d, f, indent=2)
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, MS365_FILE)
+    return get_ms365()
