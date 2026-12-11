@@ -20,7 +20,6 @@ export default function SshKeyManagement() {
   const [centralKey, setCentralKey] = useState<{ enabled: boolean; fingerprint?: string }>({ enabled: false });
   const [choices, setChoices] = useState<KeyChoice[]>([]);
   const [sources, setSources] = useState<KeySources | null>(null);
-  const [loginUser, setLoginUser] = useState('');
   const [keyUser, setKeyUser] = useState('');
 
   function load() {
@@ -48,26 +47,11 @@ export default function SshKeyManagement() {
     setSources(null);
     if (selectedTargetId != null)
       getKeySources(selectedTargetId)
-        .then((s) => {
-          setSources(s);
-          setLoginUser(s.choice.remoteUser ?? '');
-        })
+        .then(setSources)
         .catch(() => undefined);
   }, [selectedTargetId, keys]);
 
-  async function saveLoginUser(value: string) {
-    if (selectedTargetId == null || !sources) return;
-    setError(null);
-    try {
-      const s = await setKeyChoice(selectedTargetId, sources.choice.source, sources.choice.userId, value.trim() || null);
-      setSources(s);
-      setLoginUser(s.choice.remoteUser ?? '');
-      setChoices(await listKeyChoices());
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to change user');
-    }
-  }
+
 
 
   async function changeSource(value: string) {
@@ -75,7 +59,7 @@ export default function SshKeyManagement() {
     setError(null);
     const [source, uid] = value.split(':');
     try {
-      setSources(await setKeyChoice(selectedTargetId, source as 'own' | 'central' | 'user', uid ? Number(uid) : undefined, loginUser || null));
+      setSources(await setKeyChoice(selectedTargetId, source as 'own' | 'central' | 'user', uid ? Number(uid) : undefined));
       setChoices(await listKeyChoices());
       load();
     } catch (err) {
@@ -221,24 +205,6 @@ export default function SshKeyManagement() {
                     ))}
                 </select>
               </label>
-              <label>
-                Login เป็น user
-                <input
-                  value={loginUser}
-                  placeholder={`ตาม key / เครื่อง (${sources.loginAs})`}
-                  onChange={(e) => setLoginUser(e.target.value)}
-                  spellCheck={false}
-                  style={{ minWidth: 220, fontFamily: 'monospace' }}
-                />
-                <button type="button" onClick={() => saveLoginUser(loginUser)}>
-                  ใช้ user นี้
-                </button>
-                {sources.choice.remoteUser && (
-                  <button type="button" onClick={() => saveLoginUser('')}>
-                    กลับเป็นค่าเดิม
-                  </button>
-                )}
-              </label>
               <small>
                 login เป็น: <b>{sources.loginAs}</b> · ตอนนี้ใช้:{' '}
                 {sources.using.source === 'central'
@@ -271,6 +237,17 @@ export default function SshKeyManagement() {
 
           <form onSubmit={handleSubmit}>
             <div style={{ marginBottom: 12 }}>
+              <label style={{ display: 'block', marginBottom: 4 }}>User บนเครื่องที่ key นี้ใช้ login *</label>
+              <input
+                value={keyUser}
+                onChange={(e) => setKeyUser(e.target.value)}
+                placeholder="เช่น deploy"
+                required
+                spellCheck={false}
+                style={{ width: '100%', padding: 6, boxSizing: 'border-box', fontFamily: 'monospace' }}
+              />
+            </div>
+            <div style={{ marginBottom: 12 }}>
               <label style={{ display: 'block', marginBottom: 4 }}>
                 Private Key ({keyForSelected ? 'แทนที่ key เดิม' : 'วางของคุณที่นี่'})
               </label>
@@ -281,16 +258,6 @@ export default function SshKeyManagement() {
                 rows={10}
                 placeholder={'-----BEGIN OPENSSH PRIVATE KEY-----\n...\n-----END OPENSSH PRIVATE KEY-----'}
                 style={{ width: '100%', fontFamily: 'monospace', fontSize: 12, boxSizing: 'border-box' }}
-              />
-            </div>
-            <div style={{ marginBottom: 12 }}>
-              <label style={{ display: 'block', marginBottom: 4 }}>User บนเครื่องที่ key นี้ใช้ login</label>
-              <input
-                value={keyUser}
-                onChange={(e) => setKeyUser(e.target.value)}
-                placeholder={`ว่าง = ตามเครื่อง (${sources?.defaultUser ?? ''})`}
-                spellCheck={false}
-                style={{ width: '100%', padding: 6, boxSizing: 'border-box', fontFamily: 'monospace' }}
               />
             </div>
             <div style={{ marginBottom: 12 }}>
@@ -327,7 +294,7 @@ export default function SshKeyManagement() {
               </div>
             )}
 
-            <button type="submit" disabled={submitting}>
+            <button type="submit" disabled={submitting || !keyUser.trim()}>
               {submitting ? 'Saving...' : keyForSelected ? 'Replace Key' : 'Save Key'}
             </button>
           </form>

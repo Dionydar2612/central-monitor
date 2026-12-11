@@ -1,5 +1,5 @@
 # เพิ่มเติม (11 ธ.ค. 2026): My SSH Keys เลือก user บนเครื่องปลายทาง
-- พิมพ์ชื่อ user บนเครื่องเอง ใช้ได้ทุกกรณี (key ของฉัน / Central / ผู้ใช้อื่น) · หน้า Hosts แสดง Login เป็น + SSH Key ตามที่ตั้งไว้
+- ใส่ key ต้องพิมพ์ user บนเครื่องก่อน (ไม่ใส่บันทึกไม่ได้) · user ตาม key ที่ใช้ · หน้า Hosts แสดง Login เป็น + SSH Key ตามที่ตั้งไว้
 - ใส่ key ระบุ user ที่ key นั้น login ได้ · ทุกคำสั่ง (build / container / config / log / terminal / ตรวจเครื่อง) ใช้ user ที่เลือก
 
 ---

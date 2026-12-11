@@ -52,10 +52,8 @@ export class SshKeyService {
     private central: CentralClientService,
   ) {}
 
-  // user ที่ใช้ login เครื่องปลายทาง: ที่ผู้ใช้เลือกเอง > ของ key ที่ใช้อยู่ > ของเครื่อง (Central / Hosts)
+  // user ที่ใช้ login เครื่องปลายทาง: user ของ key ที่ใช้อยู่ (ใส่ตอนบันทึก key) > ของเครื่อง (Central / Hosts · key ของ Central)
   async getRemoteUserForUserAndTarget(userId: number, targetId: number, fallback: string): Promise<string> {
-    const choice = await this.prisma.sshKeyChoice.findUnique({ where: { userId_targetId: { userId, targetId } } });
-    if (choice?.remoteUser) return choice.remoteUser;
     const rec = await this.effectiveRecord(userId, targetId);
     return rec?.remoteUser || fallback;
   }
@@ -90,11 +88,11 @@ export class SshKeyService {
         key = 'central';
       }
       out[t.id] = {
-        loginAs: c?.remoteUser || rec?.remoteUser || t.sshUsername,
+        loginAs: rec?.remoteUser || t.sshUsername,
         key,
         owner,
         fingerprint: rec?.fingerprint ?? (key === 'central' ? central.fingerprint ?? null : null),
-        custom: !!(c?.remoteUser || rec?.remoteUser),
+        custom: !!rec?.remoteUser,
       };
     }
     return out;
@@ -135,7 +133,7 @@ export class SshKeyService {
         ? { source: choice.source, userId: choice.sourceUserId, remoteUser: choice.remoteUser }
         : { source: 'own', userId: null, remoteUser: null },
       defaultUser: target.sshUsername,
-      loginAs: choice?.remoteUser || eff?.remoteUser || target.sshUsername,
+      loginAs: eff?.remoteUser || target.sshUsername,
       using: eff ? { source: eff.userId === userId ? 'own' : 'user', userId: eff.userId, fingerprint: eff.fingerprint }
                  : { source: 'central', userId: null, fingerprint: this.centralKeyInfo().fingerprint ?? null },
       central: this.centralKeyInfo(),
@@ -202,7 +200,7 @@ export class SshKeyService {
       action: 'sshkey.choose',
       ok: true,
       target: target.name,
-      detail: `ใช้ key: ${detail} · login เป็น: ${ru || 'ตาม key / เครื่อง'}`,
+      detail: `ใช้ key: ${detail}`,
     });
     return this.sourcesForTarget(userId, targetId);
   }
@@ -217,6 +215,7 @@ export class SshKeyService {
     remoteUser?: string,
   ) {
     const ru = cleanRemoteUser(remoteUser);
+    if (!ru) throw new BadRequestException('ต้องใส่ user บนเครื่องที่ key นี้ใช้ login ก่อนบันทึก');
     let parsedKey;
     try {
       parsedKey = sshpk.parsePrivateKey(privateKeyPem, 'auto', { passphrase });
