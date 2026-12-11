@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { fetchTargets, pickTarget, rememberTarget } from '../api/targets';
 import type { Target } from '../api/targets';
-import { deleteOwnKeyForTarget, getCentralKeyInfo, getKeySources, listKeyChoices, listOwnKeys, setKeyChoice, submitOwnKeyForTarget } from '../api/sshKeys';
-import type { KeyChoice, KeySources, OwnSshKeySummary, SudoMode } from '../api/sshKeys';
+import { deleteOwnKeyForTarget, getCentralKeyInfo, listOwnKeys, submitOwnKeyForTarget } from '../api/sshKeys';
+import type { OwnSshKeySummary, SudoMode } from '../api/sshKeys';
 
 export default function SshKeyManagement() {
   const [targets, setTargets] = useState<Target[]>([]);
@@ -18,18 +18,15 @@ export default function SshKeyManagement() {
   const [sudoPassword, setSudoPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [centralKey, setCentralKey] = useState<{ enabled: boolean; fingerprint?: string }>({ enabled: false });
-  const [choices, setChoices] = useState<KeyChoice[]>([]);
-  const [sources, setSources] = useState<KeySources | null>(null);
   const [keyUser, setKeyUser] = useState('');
 
   function load() {
     setLoading(true);
     setError(null);
-    Promise.all([fetchTargets(), listOwnKeys(), listKeyChoices()])
-      .then(([t, k, c]) => {
+    Promise.all([fetchTargets(), listOwnKeys()])
+      .then(([t, k]) => {
         setTargets(t);
         setKeys(k);
-        setChoices(c);
         setSelectedTargetId((prev) => prev ?? (t.length > 0 ? pickTarget(t) : null));
       })
       .catch((err) => setError(err.message))
@@ -42,30 +39,6 @@ export default function SshKeyManagement() {
   }, []);
 
   const keyForSelected = keys.find((k) => k.targetId === selectedTargetId);
-
-  useEffect(() => {
-    setSources(null);
-    if (selectedTargetId != null)
-      getKeySources(selectedTargetId)
-        .then(setSources)
-        .catch(() => undefined);
-  }, [selectedTargetId, keys]);
-
-
-
-
-  async function changeSource(value: string) {
-    if (selectedTargetId == null) return;
-    setError(null);
-    const [source, uid] = value.split(':');
-    try {
-      setSources(await setKeyChoice(selectedTargetId, source as 'own' | 'central' | 'user', uid ? Number(uid) : undefined));
-      setChoices(await listKeyChoices());
-      load();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to change key');
-    }
-  }
 
   useEffect(() => {
     setKeyUser(keyForSelected?.remoteUser ?? '');
@@ -156,18 +129,13 @@ export default function SshKeyManagement() {
                   <td style={{ padding: 8 }}>{t.name}</td>
                   <td style={{ padding: 8 }}>{t.host}</td>
                   <td style={{ padding: 8 }}>
-                    {(() => {
-                      const c = choices.find((x) => x.targetId === t.id);
-                      if (c?.source === 'user') return <span style={{ color: 'var(--blue)' }}>ใช้ key ของ {c.name}</span>;
-                      if (c?.source === 'central') return <span style={{ color: 'var(--blue)' }}>ใช้ key ของ Central Monitor</span>;
-                      return null;
-                    })() ?? (key ? (
+                    {key ? (
                       <span style={{ color: '#0a9a60' }}>ตั้งค่าแล้ว ({key.fingerprint})</span>
                     ) : centralKey.enabled ? (
                       <span style={{ color: 'var(--blue)' }}>ใช้ key ของ Central Monitor</span>
                     ) : (
                       <span style={{ color: '#c27c00' }}>ยังไม่มี</span>
-                    ))}
+                    )}
                   </td>
                   <td style={{ padding: 8, fontFamily: 'monospace' }}>
                     {t.myAccess?.loginAs ?? t.sshUsername}
@@ -186,36 +154,24 @@ export default function SshKeyManagement() {
             Key สำหรับ: {targets.find((t) => t.id === selectedTargetId)?.name ?? selectedTargetId}
           </h3>
 
-          {sources && (
-            <div className="dm-keysrc">
-              <label>
-                ใช้ key ของ
-                <select
-                  value={sources.choice.source === 'user' ? `user:${sources.choice.userId}` : sources.choice.source}
-                  onChange={(e) => changeSource(e.target.value)}
-                >
-                  <option value="own">ของฉัน{keyForSelected ? ` (${keyForSelected.fingerprint})` : sources.central.enabled ? ' (ยังไม่มี -> ใช้ของ Central)' : ' (ยังไม่มี)'}</option>
-                  {sources.central.enabled && <option value="central">Central Monitor ({sources.central.fingerprint})</option>}
-                  {sources.keys
-                    .filter((k) => !k.mine)
-                    .map((k) => (
-                      <option key={k.userId} value={`user:${k.userId}`}>
-                        {k.name} ({k.fingerprint}) · sudo {k.sudoMode}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <small>
-                login เป็น: <b>{sources.loginAs}</b> · ตอนนี้ใช้:{' '}
-                {sources.using.source === 'central'
-                  ? 'key ของ Central Monitor'
-                  : sources.using.source === 'own'
-                    ? 'key ของฉัน'
-                    : `key ของ ${sources.keys.find((k) => k.userId === sources.using.userId)?.name ?? '-'}`}
-                {sources.using.fingerprint ? ` · ${sources.using.fingerprint}` : ''}
-              </small>
-            </div>
-          )}
+          {(() => {
+            /* สถานะปัจจุบัน: key ของฉัน (user ตาม key) / key ของ Central (user ของเครื่อง) / ยังไม่มี */
+            const t = targets.find((x) => x.id === selectedTargetId);
+            const a = t?.myAccess;
+            if (!a) return null;
+            return (
+              <div className="dm-keysrc">
+                <small>
+                  {a.key === 'own'
+                    ? `ใช้ key ของฉัน · login เป็น ${a.loginAs}`
+                    : a.key === 'central'
+                      ? `ยังไม่มี key ของฉัน -> ใช้ key ของ Central Monitor · login เป็น ${a.loginAs} (user ของเครื่อง)`
+                      : 'ยังไม่มี key สำหรับเครื่องนี้ (ใส่ key + user ด้านล่าง)'}
+                  {a.fingerprint ? ` · ${a.fingerprint}` : ''}
+                </small>
+              </div>
+            );
+          })()}
 
           {keyForSelected && (
             <div style={{ background: 'var(--chip)', padding: 16, borderRadius: 6, marginBottom: 16 }}>
@@ -229,7 +185,7 @@ export default function SshKeyManagement() {
                 <strong>Sudo:</strong> {keyForSelected.sudoMode}
               </p>
               <p>
-                <strong>User บนเครื่อง:</strong> {keyForSelected.remoteUser || `ตามเครื่อง (${sources?.defaultUser ?? '-'})`}
+                <strong>User บนเครื่อง:</strong> {keyForSelected.remoteUser || '-'}
               </p>
               <button onClick={handleDelete}>Remove key for this target</button>
             </div>

@@ -28,7 +28,6 @@ model User {
   updatedAt          DateTime   @updatedAt
   sshKeys            SshKey[]
   buildJobs          BuildJob[]
-  keyChoices         SshKeyChoice[]
 }
 
 model Target {
@@ -47,7 +46,6 @@ model Target {
   buildJobs       BuildJob[]
   buildProfiles   BuildProfile[]
   logFolders      LogFolder[]
-  keyChoices      SshKeyChoice[]
 }
 
 model SshKey {
@@ -65,23 +63,6 @@ model SshKey {
   remoteUser            String?
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
-
-  @@unique([userId, targetId])
-}
-
-// My SSH Keys: เลือกว่าแต่ละเครื่องจะใช้ key ของใคร (ไม่มีแถว = key ของตัวเอง ไม่มีก็ใช้ key ของ Central)
-//   source: "own" | "central" | "user" (ใช้ key ของ sourceUserId สำหรับเครื่องนี้)
-model SshKeyChoice {
-  id           Int      @id @default(autoincrement())
-  userId       Int
-  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  targetId     Int
-  target       Target   @relation(fields: [targetId], references: [id], onDelete: Cascade)
-  source       String   @default("own")
-  sourceUserId Int?
-  // user บนเครื่องปลายทางที่จะ login (ใช้กับทุกแหล่ง key) ว่าง = ตาม key / เครื่อง
-  remoteUser   String?
-  updatedAt    DateTime @updatedAt
 
   @@unique([userId, targetId])
 }

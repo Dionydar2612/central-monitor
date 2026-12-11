@@ -37,39 +37,3 @@ export function submitOwnKeyForTarget(
 export function deleteOwnKeyForTarget(targetId: number): Promise<{ deleted: boolean }> {
   return apiFetch(`/ssh-keys/me/${targetId}`, { method: 'DELETE' });
 }
-
-// เลือกใช้ key ของใครกับแต่ละเครื่อง: ของฉัน (own) / Central Monitor (central) / ผู้ใช้อื่น (user)
-export type KeySource = 'own' | 'central' | 'user';
-
-export interface KeyChoice {
-  targetId: number;
-  source: KeySource;
-  userId: number | null;
-  name: string | null;
-  remoteUser: string | null;
-}
-
-export interface KeySources {
-  targetId: number;
-  choice: { source: KeySource; userId: number | null; remoteUser: string | null };
-  defaultUser: string;
-  loginAs: string;
-  using: { source: KeySource; userId: number | null; fingerprint: string | null };
-  central: { enabled: boolean; fingerprint?: string };
-  keys: { userId: number; name: string; email: string; fingerprint: string; sudoMode: SudoMode; remoteUser: string | null; updatedAt: string; mine: boolean }[];
-}
-
-export function listKeyChoices(): Promise<KeyChoice[]> {
-  return apiFetch('/ssh-keys/choices');
-}
-
-export function getKeySources(targetId: number): Promise<KeySources> {
-  return apiFetch(`/ssh-keys/sources/${targetId}`);
-}
-
-export function setKeyChoice(targetId: number, source: KeySource, userId?: number | null, remoteUser?: string | null): Promise<KeySources> {
-  return apiFetch(`/ssh-keys/choice/${targetId}`, {
-    method: 'PUT',
-    body: JSON.stringify({ source, userId: userId ?? undefined, remoteUser: remoteUser ?? '' }),
-  });
-}

@@ -3,7 +3,6 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as sshpk from 'sshpk';
 import { PrismaService } from '../prisma/prisma.service';
-import { CentralClientService } from '../auth/central-client.service';
 
 // user บนเครื่องปลายทาง (ชื่อแบบ Linux)
 const REMOTE_USER_RE = /^[a-z_][a-z0-9_.-]{0,31}\$?$/i;
@@ -49,7 +48,6 @@ function decrypt(payload: string): string {
 export class SshKeyService {
   constructor(
     private prisma: PrismaService,
-    private central: CentralClientService,
   ) {}
 
   // user ที่ใช้ login เครื่องปลายทาง: user ของ key ที่ใช้อยู่ (ใส่ตอนบันทึก key) > ของเครื่อง (Central / Hosts · key ของ Central)
@@ -58,151 +56,25 @@ export class SshKeyService {
     return rec?.remoteUser || fallback;
   }
 
-  // หน้า Hosts: ผู้ใช้คนนี้เข้าแต่ละเครื่องด้วย user / key อะไร (ตามที่ตั้งใน My SSH Keys)
+  // หน้า Hosts / My SSH Keys: ผู้ใช้คนนี้เข้าแต่ละเครื่องด้วย user / key อะไร
   async summaryForUser(userId: number, targets: { id: number; sshUsername: string }[]) {
-    const [choices, own] = await Promise.all([
-      this.prisma.sshKeyChoice.findMany({ where: { userId } }),
-      this.prisma.sshKey.findMany({ where: { userId }, select: { targetId: true, fingerprint: true, remoteUser: true } }),
-    ]);
-    const others = await this.prisma.sshKey.findMany({
-      where: { OR: choices.filter((c) => c.source === 'user' && c.sourceUserId).map((c) => ({ userId: c.sourceUserId!, targetId: c.targetId })) },
-      select: { userId: true, targetId: true, fingerprint: true, remoteUser: true, user: { select: { centralUsername: true, displayName: true, email: true } } },
-    });
+    const own = await this.prisma.sshKey.findMany({ where: { userId }, select: { targetId: true, fingerprint: true, remoteUser: true } });
     const central = this.centralKeyInfo();
     const out: Record<number, { loginAs: string; key: string; owner: string | null; fingerprint: string | null; custom: boolean }> = {};
     for (const t of targets) {
-      const c = choices.find((x) => x.targetId === t.id);
       const mine = own.find((k) => k.targetId === t.id);
-      const other = c?.source === 'user' ? others.find((k) => k.targetId === t.id && k.userId === c.sourceUserId) : undefined;
-      let key = 'none';
-      let rec: { fingerprint: string; remoteUser: string | null } | undefined;
-      let owner: string | null = null;
-      if (other) {
-        key = 'user';
-        rec = other;
-        owner = other.user.centralUsername || other.user.displayName || other.user.email;
-      } else if (c?.source !== 'central' && mine) {
-        key = 'own';
-        rec = mine;
-      } else if (central.enabled) {
-        key = 'central';
-      }
-      out[t.id] = {
-        loginAs: rec?.remoteUser || t.sshUsername,
-        key,
-        owner,
-        fingerprint: rec?.fingerprint ?? (key === 'central' ? central.fingerprint ?? null : null),
-        custom: !!rec?.remoteUser,
-      };
+      out[t.id] = mine
+        ? { loginAs: mine.remoteUser || t.sshUsername, key: 'own', owner: null, fingerprint: mine.fingerprint, custom: !!mine.remoteUser }
+        : central.enabled
+          ? { loginAs: t.sshUsername, key: 'central', owner: null, fingerprint: central.fingerprint ?? null, custom: false }
+          : { loginAs: t.sshUsername, key: 'none', owner: null, fingerprint: null, custom: false };
     }
     return out;
   }
 
-  // ---------------------------------------------------------------
-  // เลือก key ที่ใช้กับแต่ละเครื่อง (My SSH Keys): ของตัวเอง / ของผู้ใช้คนอื่น / ของ Central Monitor
-  //   ไม่ได้เลือก = key ของตัวเอง ไม่มีก็ใช้ key ของ Central (ถ้าเปิดไว้)
-  //   เลือกผู้ใช้อื่นแต่เขาลบ key ไปแล้ว -> กลับไปใช้ของตัวเอง / Central
-  // ---------------------------------------------------------------
-  private async effectiveRecord(userId: number, targetId: number) {
-    const choice = await this.prisma.sshKeyChoice.findUnique({ where: { userId_targetId: { userId, targetId } } });
-    if (choice?.source === 'central') return null;
-    if (choice?.source === 'user' && choice.sourceUserId) {
-      const rec = await this.prisma.sshKey.findUnique({
-        where: { userId_targetId: { userId: choice.sourceUserId, targetId } },
-      });
-      if (rec) return rec;
-    }
+  // key ที่ใช้กับเครื่อง = key ของผู้ใช้เอง (ไม่มี -> key ของ Central ถ้าเปิดไว้)
+  private effectiveRecord(userId: number, targetId: number) {
     return this.prisma.sshKey.findUnique({ where: { userId_targetId: { userId, targetId } } });
-  }
-
-  // ผู้ใช้ทุกคนที่มี key ของเครื่องนี้ + key ของ Central + ตัวเลือกปัจจุบัน (ไม่ส่ง private key)
-  async sourcesForTarget(userId: number, targetId: number) {
-    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
-    if (!target) throw new NotFoundException('Target machine not found');
-    const keys = await this.prisma.sshKey.findMany({
-      where: { targetId },
-      select: { userId: true, fingerprint: true, sudoMode: true, updatedAt: true, remoteUser: true,
-                user: { select: { email: true, displayName: true, centralUsername: true } } },
-      orderBy: { userId: 'asc' },
-    });
-    const choice = await this.prisma.sshKeyChoice.findUnique({ where: { userId_targetId: { userId, targetId } } });
-    const eff = await this.effectiveRecord(userId, targetId);
-    return {
-      targetId,
-      choice: choice
-        ? { source: choice.source, userId: choice.sourceUserId, remoteUser: choice.remoteUser }
-        : { source: 'own', userId: null, remoteUser: null },
-      defaultUser: target.sshUsername,
-      loginAs: eff?.remoteUser || target.sshUsername,
-      using: eff ? { source: eff.userId === userId ? 'own' : 'user', userId: eff.userId, fingerprint: eff.fingerprint }
-                 : { source: 'central', userId: null, fingerprint: this.centralKeyInfo().fingerprint ?? null },
-      central: this.centralKeyInfo(),
-      keys: keys.map((k) => ({
-        userId: k.userId,
-        name: k.user.centralUsername || k.user.displayName || k.user.email,
-        email: k.user.email,
-        fingerprint: k.fingerprint,
-        sudoMode: k.sudoMode,
-        remoteUser: k.remoteUser,
-        updatedAt: k.updatedAt,
-        mine: k.userId === userId,
-      })),
-    };
-  }
-
-  async listChoices(userId: number) {
-    const rows = await this.prisma.sshKeyChoice.findMany({ where: { userId } });
-    const ids = rows.map((r) => r.sourceUserId).filter((x): x is number => !!x);
-    const users = await this.prisma.user.findMany({ where: { id: { in: ids } } });
-    const name = (id: number | null) => {
-      const u = users.find((x) => x.id === id);
-      return u ? u.centralUsername || u.displayName || u.email : null;
-    };
-    return rows.map((r) => ({ targetId: r.targetId, source: r.source, userId: r.sourceUserId, name: name(r.sourceUserId), remoteUser: r.remoteUser }));
-  }
-
-  async setChoice(
-    jwtUser: { sub: number; username?: string; email?: string },
-    targetId: number,
-    source: string,
-    sourceUserId?: number | null,
-    remoteUser?: string | null,
-  ) {
-    const userId = jwtUser.sub;
-    const ru = cleanRemoteUser(remoteUser);
-    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
-    if (!target) throw new NotFoundException('Target machine not found');
-    if (!['own', 'central', 'user'].includes(source)) throw new BadRequestException('source ต้องเป็น own / central / user');
-    let detail = source;
-    if (source === 'central' && !this.centralKeyInfo().enabled) throw new BadRequestException('ไม่ได้เปิดใช้ key ของ Central Monitor');
-    if (source === 'user') {
-      if (!sourceUserId) throw new BadRequestException('ต้องเลือกผู้ใช้เจ้าของ key');
-      const rec = await this.prisma.sshKey.findUnique({
-        where: { userId_targetId: { userId: sourceUserId, targetId } },
-        include: { user: true },
-      });
-      if (!rec) throw new BadRequestException('ผู้ใช้นี้ยังไม่มี key ของเครื่องนี้');
-      if (sourceUserId === userId) source = 'own';
-      else detail = `user ${rec.user.centralUsername || rec.user.email} (${rec.fingerprint})`;
-    }
-    if (source === 'own' && !ru) {
-      await this.prisma.sshKeyChoice.deleteMany({ where: { userId, targetId } });
-    } else {
-      const data = { source, sourceUserId: source === 'user' ? sourceUserId : null, remoteUser: ru };
-      await this.prisma.sshKeyChoice.upsert({
-        where: { userId_targetId: { userId, targetId } },
-        update: data,
-        create: { userId, targetId, ...data },
-      });
-    }
-    this.central.event({
-      user: jwtUser.username || jwtUser.email || '',
-      action: 'sshkey.choose',
-      ok: true,
-      target: target.name,
-      detail: `ใช้ key: ${detail}`,
-    });
-    return this.sourcesForTarget(userId, targetId);
   }
 
   async upsertKeyForTarget(
@@ -332,12 +204,8 @@ export class SshKeyService {
 
   // Internal use only (terminal/build/compose exec services) — never exposed via a controller
   async getDecryptedPrivateKeyForUserAndTarget(userId: number, targetId: number): Promise<string> {
-    const choice = await this.prisma.sshKeyChoice.findUnique({ where: { userId_targetId: { userId, targetId } } });
     const record = await this.effectiveRecord(userId, targetId);
     if (!record) {
-      if (choice?.source === 'central' && !this.centralKeyPath()) {
-        throw new BadRequestException('เลือกใช้ key ของ Central Monitor แต่ไม่ได้เปิดใช้ (DEPLOY_USE_CENTRAL_KEY)');
-      }
       const central = this.centralKeyPath();
       if (central) return fs.readFileSync(central, 'utf8');
       throw new BadRequestException('No SSH key registered for this user on this target');

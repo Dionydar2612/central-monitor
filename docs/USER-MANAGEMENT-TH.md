@@ -33,14 +33,12 @@ Settings > **User Management** (`/users` · admin เท่านั้น) เ�
 
 ## 3. Deploy Manager: My SSH Keys / Config Files / Log Folders
 
-- **My SSH Keys**: ทุกเครื่องเลือกได้ว่า "ใช้ key ของ" = ของฉัน / Central Monitor / ผู้ใช้คนอื่นที่มี key ของเครื่องนั้น
-  (ใช้ทั้ง sudo ของเจ้าของ key) · บันทึกใน Activity log ของ Central (`deploy.sshkey.choose`)
-  - **User บนเครื่อง**: ใส่ key ต้องพิมพ์ user ที่ key นั้น login ก่อน (ไม่ใส่ = บันทึก key ไม่ได้)
-  - user ที่ใช้ = user ของ key ที่ใช้อยู่ (ของฉัน / ของผู้ใช้อื่น) · key ของ Central = user ของเครื่องจาก Central / Hosts
-  - ตาราง My SSH Keys และหน้า **Hosts** แสดง **Login เป็น** + **SSH Key** (ของฉัน / Central / ของผู้ใช้อื่น) ของผู้ใช้คนนั้นตามที่ตั้งไว้
+- **My SSH Keys**: key ของแต่ละคนแยกตามเครื่อง · ใส่ key ต้องพิมพ์ **user บนเครื่อง** ที่ key นั้น login ก่อน (ไม่ใส่ = บันทึกไม่ได้)
+  - ยังไม่มี key ของตัวเอง -> ใช้ key ของ Central (user ของเครื่องจาก Central / Hosts) ถ้าเปิด `DEPLOY_USE_CENTRAL_KEY`
+  - ตาราง My SSH Keys และหน้า **Hosts** แสดง **Login เป็น** + **SSH Key** (ของฉัน / Central / ยังไม่มี) ของผู้ใช้คนนั้น
 - **Config Files**: เครื่องมาจาก Central (Hosts) · ปุ่ม **ดึงจาก compose** (อัตโนมัติเมื่อยังว่าง) อ่าน `docker compose config`
   ของ compose ที่เลือกในหน้า Hosts -> ทุก service: ไฟล์ compose + `.env` ของโปรเจกต์ + `env_file` + ไฟล์ config ที่ bind mount (เพิ่มเฉพาะที่ยังไม่มี)
-- **Log Folders**: ปุ่ม **เลือกโฟลเดอร์...** เปิดโฟลเดอร์บนเครื่องผ่าน SSH (key ตามที่เลือกใน My SSH Keys) คลิกเข้าโฟลเดอร์ / พิมพ์ path เอง /
+- **Log Folders**: ปุ่ม **เลือกโฟลเดอร์...** เปิดโฟลเดอร์บนเครื่องผ่าน SSH (key / user ของผู้ใช้ตาม My SSH Keys) คลิกเข้าโฟลเดอร์ / พิมพ์ path เอง /
   คลิกไฟล์ = ใช้ชื่อไฟล์เป็น pattern
 
 ## 4. Log การเข้าใช้

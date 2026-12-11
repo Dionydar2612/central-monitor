@@ -1,6 +1,7 @@
-# เพิ่มเติม (11 ธ.ค. 2026): My SSH Keys เลือก user บนเครื่องปลายทาง
-- ใส่ key ต้องพิมพ์ user บนเครื่องก่อน (ไม่ใส่บันทึกไม่ได้) · user ตาม key ที่ใช้ · หน้า Hosts แสดง Login เป็น + SSH Key ตามที่ตั้งไว้
-- ใส่ key ระบุ user ที่ key นั้น login ได้ · ทุกคำสั่ง (build / container / config / log / terminal / ตรวจเครื่อง) ใช้ user ที่เลือก
+# เพิ่มเติม (11 ธ.ค. 2026): My SSH Keys ระบุ user บนเครื่องปลายทาง
+- ใส่ key ต้องพิมพ์ user ที่ key นั้น login ก่อน (ไม่ใส่บันทึกไม่ได้) · ทุกคำสั่ง (build / container / config / log / terminal / ตรวจเครื่อง) login ด้วย user นั้น
+- ไม่มี key ของตัวเอง -> key ของ Central + user ของเครื่อง · หน้า Hosts / My SSH Keys แสดง Login เป็น + SSH Key
+- ไม่มีการเลือกใช้ key ของผู้ใช้อื่นแล้ว
 
 ---
 
@@ -13,7 +14,7 @@
 - Settings > User Management (/users): ผู้ใช้ · อีเมล · role · สิทธิ์รายหน้า Central + Deploy Manager · Microsoft 365 · log การเข้าใช้
 - User Management / MS365 Settings ของ Deploy Manager ย้ายมาที่ Central (เอาออกจาก Deploy Manager)
 - Deploy Manager login ด้วยบัญชี Central หรือ SSO จากลิงก์ใน Central (/deploy/sso) · เมนู / API ตามสิทธิ์รายหน้า
-- My SSH Keys: เลือกใช้ key ของ ตัวเอง / Central / ผู้ใช้อื่น ต่อเครื่อง · Config Files: ดึงจาก compose ของเครื่อง (จาก Central)
+- Config Files: ดึงจาก compose ของเครื่อง (จาก Central)
 - Log Folders: เลือกโฟลเดอร์บนเครื่องผ่าน SSH หรือพิมพ์ path · คู่มือ docs/USER-MANAGEMENT-TH.md
 
 ---
