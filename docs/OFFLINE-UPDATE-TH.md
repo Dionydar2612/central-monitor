@@ -7,10 +7,11 @@
 
 | คำสั่ง | ผล |
 |---|---|
-| `cm-update` | ดึงโค้ด + build + restart + ทำชุด offline (ขั้น 6/6) |
-| `cm-update --rebuild` | build ใหม่ + ทำชุด offline แม้ไม่มีโค้ดใหม่ |
+| `cm-update` | ถามก่อนเริ่มว่า "ทำชุดอัปเดต offline (cm-offline) ด้วยไหม? [y/N]" -> ดึงโค้ด + build + restart (+ ทำชุด offline ถ้าตอบ y) |
+| `cm-update --with-export` | ทำชุด offline โดยไม่ถาม |
+| `cm-update --rebuild` | build ใหม่แม้ไม่มีโค้ดใหม่ (ถามเรื่องชุด offline เหมือนกัน) |
 | `cm-update --export` | ทำชุด offline จาก image ที่มีอยู่ตอนนี้อย่างเดียว |
-| `cm-update --no-export` | อัปเดตโดยไม่ทำชุด offline |
+| `cm-update --no-export` | อัปเดตโดยไม่ทำชุด offline (ไม่ถาม) · รันแบบไม่มีจอ (cron) = ไม่ทำ |
 | `bash scripts/export-offline.sh --all` | ใส่ทุก image (ไม่ดูว่าเปลี่ยนไหม) เช่น เครื่องปลายทางข้ามการอัปเดตไปหลายรอบ |
 | `bash scripts/export-offline.sh --with-base` | ทุก image + image สำเร็จรูป (OpenSearch / OTel / Prometheus ...) สำหรับเครื่องใหม่ (ใหญ่มาก) |
 

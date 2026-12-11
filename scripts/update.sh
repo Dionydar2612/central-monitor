@@ -7,8 +7,10 @@
 #   cm-update --rebuild    build + restart ใหม่ แม้ไม่มีโค้ดใหม่
 #   cm-update --where      บอกว่าโปรเจกต์ติดตั้งอยู่ที่ไหน
 #   cm-update --export     ทำชุดอัปเดต offline จาก image ที่มีอยู่ (ไม่ดึงโค้ด / ไม่ build)
-#   cm-update --no-export  อัปเดตโดยไม่ทำชุด offline
-#     ปกติหลัง build เสร็จจะทำชุด offline ให้ทุกครั้ง -> dist/cm-offline-*/ (เฉพาะ image ที่เปลี่ยน แยกไฟล์ละ image · scripts/export-offline.sh)
+#   cm-update --with-export  อัปเดต + ทำชุด offline โดยไม่ถาม
+#   cm-update --no-export    อัปเดตโดยไม่ทำชุด offline (ไม่ถาม)
+#     ปกติจะถามทุกครั้งก่อนเริ่มอัปเดตว่า "ทำชุดอัปเดต offline (cm-offline) ด้วยไหม?" (ไม่มีจอให้ตอบ เช่นรันจาก cron = ไม่ทำ)
+#     ทำ -> หลัง build เสร็จได้ dist/cm-offline-*/ (เฉพาะ image ที่เปลี่ยน แยกไฟล์ละ image · scripts/export-offline.sh)
 #
 #   เครื่องอื่นที่ยังไม่มีคำสั่งนี้ (ติดตั้งจาก zip / ไม่รู้ path) ใช้คำสั่งเดียว:
 #     curl -fsSL https://raw.githubusercontent.com/Dionydar2612/central-monitor/main/scripts/update.sh | bash
@@ -24,13 +26,13 @@
 #      ไฟล์ที่ถูกแก้บนเครื่องนี้ (นอกจาก puller.yaml) ถูกเก็บด้วย git stash ไม่หาย
 #   4) คืน config/puller.yaml ของเครื่องนี้ (รายชื่อเครื่องที่เพิ่มจากหน้า Settings ไม่หาย)
 #   5) bash install.sh --keep  (คง .env + SSH key เดิม, build, restart, อัปเดต ISM policy)
-#   6) ทำชุดอัปเดต offline สำหรับเครื่องที่ออกเน็ตไม่ได้ (scripts/export-offline.sh)
+#   6) ทำชุดอัปเดต offline สำหรับเครื่องที่ออกเน็ตไม่ได้ (ถ้าตอบ y ตอนเริ่ม · scripts/export-offline.sh)
 # =====================================================================
 set -euo pipefail
 
 REPO_URL="${CM_REPO:-https://github.com/Dionydar2612/central-monitor.git}"
 
-CHECK=0; REBUILD=0; DIR_ARG=""; EXPORT=1; EXPORT_ONLY=0
+CHECK=0; REBUILD=0; DIR_ARG=""; EXPORT=ask; EXPORT_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --check)   CHECK=1 ;;
@@ -38,6 +40,7 @@ while [ $# -gt 0 ]; do
     --where)   WHERE=1 ;;
     --export)  EXPORT_ONLY=1 ;;
     --no-export) EXPORT=0 ;;
+    --with-export) EXPORT=1 ;;
     --dir)     shift; DIR_ARG="${1:-}" ;;
     -h|--help) sed -n '2,30p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null || true; exit 0 ;;
     *) echo "ไม่รู้จักตัวเลือก: $1 (ดู cm-update --help)" >&2; exit 1 ;;
@@ -121,6 +124,19 @@ else
   [ "$CHECK" -eq 1 ] && { echo; echo "อัปเดตจริงด้วย: cm-update"; exit 0; }
 fi
 
+# --- ถามก่อนเริ่ม: ทำชุดอัปเดต offline ด้วยไหม (ถามก่อน build จะได้ไม่ต้องรอตอบตอนท้าย) ---------
+if [ "$EXPORT" = ask ]; then
+  if [ -f scripts/export-offline.sh ] && { exec 3</dev/tty; } 2>/dev/null; then
+    printf '\nทำชุดอัปเดต offline (cm-offline) สำหรับเครื่องที่ออกเน็ตไม่ได้ด้วยไหม? [y/N] '
+    read -r ANS <&3 || ANS=""
+    exec 3<&-
+    case "$ANS" in [yY]|[yY][eE][sS]) EXPORT=1 ;; *) EXPORT=0 ;; esac
+  else
+    EXPORT=0
+    echo "(ไม่มีจอให้ตอบ -> ไม่ทำชุด offline · ต้องการทำ: cm-update --with-export หรือ cm-update --export ภายหลัง)"
+  fi
+fi
+
 # --- 2) สำรองค่าของเครื่องนี้ --------------------------------------------
 BK="data/state/update-backup/$(date +%Y%m%d-%H%M%S)"
 say "2/6 สำรอง config/puller.yaml + docker/.env -> $BK/"
@@ -166,7 +182,7 @@ say "5/6 build + restart (install.sh --keep)"
 bash install.sh --keep
 
 # --- 6) ชุดอัปเดต offline -------------------------------------------------
-if [ "$EXPORT" -eq 1 ] && [ -f scripts/export-offline.sh ]; then
+if [ "$EXPORT" = 1 ] && [ -f scripts/export-offline.sh ]; then
   say "6/6 ทำชุดอัปเดต offline (image + โค้ด) สำหรับเครื่องที่ออกเน็ตไม่ได้"
   bash scripts/export-offline.sh || echo "[WARN] ทำชุด offline ไม่สำเร็จ (ระบบอัปเดตเสร็จแล้ว ใช้งานได้ปกติ) ลองใหม่: cm-update --export"
 fi

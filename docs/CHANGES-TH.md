@@ -1,3 +1,8 @@
+# ปรับ (11 ธ.ค. 2026): cm-update ถามก่อนทุกครั้งว่าจะทำชุดอัปเดต offline (cm-offline) ไหม
+- ถามตอนเริ่ม (ก่อน build) ตอบ y = ทำ · Enter / n = ไม่ทำ · ไม่ถาม: --with-export / --no-export · ไม่มีจอ (cron) = ไม่ทำ
+
+---
+
 # เพิ่มเติม (11 ธ.ค. 2026): User Management ที่ Central · ผู้ใช้เดียวกับ Deploy Manager (SSO)
 - Settings > User Management (/users): ผู้ใช้ · อีเมล · role · สิทธิ์รายหน้า Central + Deploy Manager · Microsoft 365 · log การเข้าใช้
 - User Management / MS365 Settings ของ Deploy Manager ย้ายมาที่ Central (เอาออกจาก Deploy Manager)
