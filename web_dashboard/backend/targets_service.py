@@ -539,6 +539,21 @@ def validate_winrm(data, existing_names, editing=None):
     evlogs = [str(x).strip() for x in (evlogs if isinstance(evlogs, list) else DEFAULT_EVENT_LOGS) if str(x).strip()]
     if len(evlogs) > 10 or any(not EVENTLOG_RE.match(x) for x in evlogs):
         errors["winrm.event_logs"] = "ชื่อ Event log คั่นด้วย , (ไม่เกิน 10) เช่น System, Application"
+    # recycle session (puller/winrm_client.py): ว่าง = ค่าเริ่มต้น 60 นาที / 100 MB (ไม่เขียนลง puller.yaml)
+    recycle = {}
+    for key, lo, hi, label in (("session_max_minutes", 5, 1440, "อายุ session สูงสุด (นาที) 5-1440"),
+                               ("session_max_mb", 30, 4096, "RAM ของ session สูงสุด (MB) 30-4096")):
+        raw = w.get(key)
+        if raw in (None, ""):
+            continue
+        try:
+            v = int(str(raw).strip())
+        except ValueError:
+            v = None
+        if v is None or not lo <= v <= hi:
+            errors["winrm." + key] = label
+        else:
+            recycle[key] = v
     password = data.get("password")
     password = password if isinstance(password, str) else ""
     if len(password) > 128:
@@ -586,7 +601,7 @@ def validate_winrm(data, existing_names, editing=None):
         "name": name, "type": "winrm", "host": host, "group": group, "priority": priority,
         "paused": paused, "pause": pause, "thresholds": thresholds, "alert": alert,
         "prometheus": {"job": f"{name}-win", "instance": instance},
-        "winrm": {"port": port, "user": user, "thumbprint": thumb, "event_logs": evlogs},
+        "winrm": {"port": port, "user": user, "thumbprint": thumb, "event_logs": evlogs, **recycle},
         "logs": logs,
         "_password": password,
     }
@@ -1074,7 +1089,8 @@ def _view(t):
             "thresholds": t.get("thresholds") or {}, "alert": t.get("alert") or {},
             "prometheus": t.get("prometheus") or {},
             "winrm": {"port": w.get("port", 5986), "user": w.get("user") or "cm-monitor",
-                      "thumbprint": w.get("thumbprint") or "", "event_logs": list(w.get("event_logs") or DEFAULT_EVENT_LOGS)},
+                      "thumbprint": w.get("thumbprint") or "", "event_logs": list(w.get("event_logs") or DEFAULT_EVENT_LOGS),
+                      "session_max_minutes": w.get("session_max_minutes"), "session_max_mb": w.get("session_max_mb")},
             "has_password": cm_secrets.has_password(str(t.get("name") or "")),
             # thumbprint ที่ puller จำไว้เองตอนเชื่อมต่อสำเร็จครั้งแรก (ติดตั้งด้วย zip ไม่ได้กรอก)
             "pinned_thumbprint": "" if w.get("thumbprint") else cm_secrets.get_pin(str(t.get("name") or "")),

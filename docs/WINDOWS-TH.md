@@ -98,11 +98,34 @@ Settings > Edit เครื่อง > การเชื่อมต่อ > *
 
 ## 3. ไม่รบกวนโปรแกรมอื่น
 
-- บนเครื่องมีแค่ process `wsmprovhost.exe` 1 ตัวของ session (priority BelowNormal) · จำกัด RAM 150 MB ต่อ session, สูงสุด 5 session, session ที่ไม่มีคำสั่ง 3 นาทีปิดเอง (ไม่ค้างหลัง central restart) · central ใช้ 1 session เปิดใหม่ทุก 6 ชม. และปิดทุก session ก่อน central ดับ · ไม่โหลด profile ของ cm-monitor
+- บนเครื่องมีแค่ process `wsmprovhost.exe` 1 ตัวของ session (priority BelowNormal) · จำกัด RAM 150 MB ต่อ session, สูงสุด 5 session, session ที่ไม่มีคำสั่ง 3 นาทีปิดเอง (ไม่ค้างหลัง central restart) · central ใช้ 1 session และปิดทุก session ก่อน central ดับ (ดู *เปิด session ใหม่อัตโนมัติ* ด้านล่าง) · ไม่โหลด profile ของ cm-monitor
 - รอบถี่ (ทุก 30 วิ) ใช้ .NET PerformanceCounter ที่สร้างครั้งเดียว ไม่ผ่าน WMI · WMI ใช้แค่ inventory ชั่วโมงละครั้ง
 - อ่านไฟล์ log แบบ FileShare ReadWrite + Delete (โปรแกรมเจ้าของหมุน / ลบไฟล์ได้ตลอด) ครั้งละไม่เกิน 1 MB แล้วปิดทันที
 - CPU ของเครื่อง ≥ 90% → รอบนั้นเก็บแค่ metric (ข้าม event / log / process) · ติดต่อไม่ได้ → รอ 30 / 60 / 120 / 300 วิ ก่อนลองใหม่
 - setup ไม่แตะ listener 5985 เดิม, SFTPServer, IIS, sshd, windows_exporter · ไม่ reboot · restart WinRM 1 ครั้งตอนติดตั้ง
+
+### เปิด session ใหม่อัตโนมัติ (กัน "WinRM is not responding" เป็นช่วง ๆ)
+
+session ที่เปิดค้างนาน RAM ของ `wsmprovhost.exe` จะค่อย ๆ โต (เคยเจอ 18.6 ชม. / 180 MB) จน Windows ปิด shell เพราะเกิน `MaxMemoryPerShellMB` 150 → รอบนั้นล้ม sensor ขึ้น DOWN
+
+| ค่าใน `puller.yaml` (ใต้ `winrm:` ของเครื่อง) | ค่าเริ่มต้น | ทำอะไร |
+| --- | --- | --- |
+| `session_max_minutes` | 60 (5–1440) | อายุ session เกินนี้ → ปิด shell แล้วเปิดใหม่ |
+| `session_max_mb` | 100 (30–4096) | RAM ของ session (`self.ws_mb` จาก Get-CMMetrics รอบก่อน) เกินนี้ → ปิดแล้วเปิดใหม่ |
+
+- ตั้งในหน้า Settings > เครื่อง > การเชื่อมต่อ (ช่องว่าง = ค่าเริ่มต้น) · เครื่องเดิมไม่ต้องแก้ config
+- เปิดใหม่ตอนต้นรอบเท่านั้น (ไม่ตัดกลางคำสั่ง) ปิด shell บน Windows จริง (WSMan Delete) แล้วคำสั่งแรกของรอบเปิดใหม่ → metric รอบนั้นยังได้ sensor ไม่ DOWN
+- ทุกครั้งเขียน log ระดับ INFO: `[WINRM] INFO <เครื่อง> recycle session reason=age|memory age=..min ram=..MB`
+- ระหว่างคำสั่ง shell ถูก Windows ปิด / เกินโควตา → เปิด session ใหม่แล้วลองซ้ำ 1 ครั้ง · สำเร็จ = ไม่นับว่าล้ม ไม่แจ้งเตือน (log INFO `shell closed by Windows ... retry once`)
+
+ข้อความแจ้งเตือน (Availability) แยกตามสาเหตุ:
+
+| สาเหตุ | ข้อความ |
+| --- | --- |
+| ต่อพอร์ตไม่ได้ | ต่อพอร์ต 5986 ไม่ได้ (เครื่องดับ หรือ firewall บล็อก) |
+| thumbprint ไม่ตรง | ใบรับรอง WinRM ไม่ตรงกับ thumbprint ที่บันทึกไว้ |
+| 401 | ล็อกอิน WinRM ไม่สำเร็จ (รหัสผิดหรือหมดอายุ) |
+| โควตา (ลองซ้ำแล้วยังไม่ได้) | session ถูกปิดเพราะใช้หน่วยความจำเกินโควตา |
 
 ## 4. ประหยัดดิสก์
 
@@ -137,6 +160,7 @@ puller (windows_pull.py) ── WinRM HTTPS 5986 ──> JEA CentralMonitor (Win
 | ไม่พบ endpoint CentralMonitor | รัน setup-cm-monitor.bat (ต้องการ PowerShell 5.1 = Server 2016 ขึ้นไป) |
 | log ไฟล์ไม่เข้า / ตรวจ log บอกไม่พบไฟล์ | โฟลเดอร์ไม่อยู่ใน LogPaths -> แก้ config แล้วรัน setup ซ้ำ |
 | puller log: `pypsrp not installed` | `cm-update --rebuild` (image ของ puller ต้อง build ใหม่) |
+| session ถูกปิดเพราะใช้หน่วยความจำเกินโควตา (ซ้ำบ่อย) | ลด `session_max_mb` / `session_max_minutes` ในแท็บการเชื่อมต่อ · ดู RAM ของ session ใน puller log (`recycle session ... ram=`) |
 | รหัสอ่านไม่ได้หลังเปลี่ยน CENTRAL_SECRET_KEY | ใส่รหัสผ่านใหม่ในฟอร์มของเครื่องนั้น |
 
 ทดสอบโดยไม่ต้องเพิ่มเครื่อง (วัด CPU / RAM ของ session บน Windows): `scripts/win-poc.sh --host <ip> --thumbprint <..> --once`

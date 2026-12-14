@@ -10,8 +10,14 @@ winrm_client.py - ช่องทาง WinRM (HTTPS) ไปเครื่อ�
       ไม่ตรง -> ไม่เชื่อมต่อ (กันเครื่องปลอม) · ไม่ใช้ Basic / ไม่ส่งแบบไม่เข้ารหัส (NTLM + TLS)
     - ไม่มี add_script: เรียกได้แค่ cmdlet ตามชื่อ + พารามิเตอร์ (JEA ปฏิเสธอย่างอื่นอยู่แล้ว)
 ไม่รบกวนเครื่องปลายทาง
-    - 1 session ค้างไว้ต่อเครื่อง (ไม่เปิด PowerShell ใหม่ทุกรอบ = ไม่มี CPU กระตุก) เปิดใหม่ทุก 6 ชม.
+    - 1 session ค้างไว้ต่อเครื่อง (ไม่เปิด PowerShell ใหม่ทุกรอบ = ไม่มี CPU กระตุก)
     - timeout ต่อคำสั่ง · เครื่องฝั่งนั้นจำกัด RAM 150 MB / 5 session / idle 5 นาที (setup-cm-monitor) · ฝั่งนี้ตั้ง idle 3 นาที + no_profile
+Recycle session (กัน "WinRM is not responding" เป็นช่วง ๆ)
+    - wsmprovhost ของ session ค้างนาน ๆ RAM โตจนเกิน MaxMemoryPerShellMB (150) -> Windows ตัด shell ทิ้ง
+    - worker ปิด shell เก่า (ส่ง Delete ให้ WinRM จริง) แล้วเปิดใหม่ "ระหว่างรอบ" เมื่ออายุเกิน session_max_minutes (60)
+      หรือ RAM ของ session (self.ws_mb ที่ Get-CMMetrics คืนมาอยู่แล้ว) เกิน session_max_mb (100) -> needs_recycle() / recycle()
+    - คำสั่งล้มเพราะ shell ถูกปิด / เกินโควตา -> เปิด session ใหม่แล้วลองซ้ำ 1 ครั้ง (สำเร็จ = ไม่นับว่าล้ม / ไม่แจ้งเตือน)
+ข้อความ error แยกตามสาเหตุ (WinRMError.kind): port / cert / auth / quota  (ดู classify)
 """
 
 import hashlib
@@ -21,7 +27,8 @@ import ssl
 import time
 
 ENDPOINT = "CentralMonitor"
-SESSION_MAX_AGE = 6 * 3600
+SESSION_MAX_MINUTES = 60          # ค่าเริ่มต้น winrm.session_max_minutes
+SESSION_MAX_MB = 100              # ค่าเริ่มต้น winrm.session_max_mb (ต่ำกว่า MaxMemoryPerShellMB 150 ของ endpoint)
 # session ที่ central ทิ้งไว้โดยไม่ได้ปิด (central restart / เน็ตหลุด) ให้ Windows ปิดเองเมื่อไม่มีคำสั่ง 3 นาที
 # (รอบปกติเรียกทุก 30 วิ จึงไม่หมดอายุระหว่างใช้งาน) -> ไม่ค้างจนเต็มโควตา MaxShellsPerUser
 SHELL_IDLE_TIMEOUT = 180
@@ -35,7 +42,36 @@ except ImportError:          # image เก่าที่ยังไม่ไ�
 
 
 class WinRMError(Exception):
-    pass
+    """kind: port (ต่อพอร์ตไม่ได้) / cert (thumbprint ไม่ตรง) / auth (401) / quota (shell ถูกปิด / เกินโควตา) / "" อื่น ๆ"""
+
+    def __init__(self, message, kind=""):
+        super().__init__(message)
+        self.kind = kind
+
+
+# ข้อความที่บอกว่า shell ถูก WinRM ปิด (เกิน MaxMemoryPerShellMB / ไม่พบ shell / runspace พัง) -> เปิดใหม่แล้วลองซ้ำได้
+_QUOTA_HINTS = ("quota", "maxmemorypershellmb", "maxmemory", "shell not found", "shell was not found",
+                "0x803381a6", "2150859174", "0x8033805b", "2150858843", "0x80338029",
+                "runspace pool is broken", "runspacepoolstate", "state broken", "state is broken",
+                "the wsman provider host process did not return", "process did not return a proper response")
+
+
+def classify(e):
+    """(kind, ข้อความภาษาไทย) ของ error 4 แบบที่ต้องแยกข้อความแจ้งเตือน · อื่น ๆ -> ("", None)"""
+    if isinstance(e, WinRMError) and e.kind:
+        return e.kind, str(e)
+    s = f"{e.__class__.__name__}: {e}"
+    low = s.lower()
+    if any(h in low for h in _QUOTA_HINTS):
+        return "quota", "session ถูกปิดเพราะใช้หน่วยความจำเกินโควตา"
+    if "401" in s or "unauthorized" in low or "logon failure" in low or "access is denied" in low:
+        return "auth", "ล็อกอิน WinRM ไม่สำเร็จ (รหัสผิดหรือหมดอายุ)"
+    if "certificate" in low or "ssl" in low or "thumbprint" in low:
+        return "cert", "ใบรับรอง WinRM ไม่ตรงกับ thumbprint ที่บันทึกไว้"
+    if "refused" in low or "no route" in low or "unreachable" in low or "connecttimeout" in low \
+            or "connection to" in low and "timed out" in low:
+        return "port", "ต่อพอร์ต 5986 ไม่ได้ (เครื่องดับ หรือ firewall บล็อก)"
+    return "", None
 
 
 def norm_thumb(t):
@@ -51,12 +87,11 @@ def server_thumbprint(host, port, timeout=10):
         with socket.create_connection((host, int(port)), timeout=timeout) as sock:
             with ctx.wrap_socket(sock, server_hostname=host) as tls:
                 der = tls.getpeercert(binary_form=True)
-    except (OSError, ssl.SSLError) as e:
-        hint = ""
-        if isinstance(e, (TimeoutError, ConnectionRefusedError, socket.timeout)):
-            hint = (f" - เครื่องยังไม่มี WinRM HTTPS ที่พอร์ต {port} (ยังไม่ได้ติดตั้ง: กด ติดตั้งให้เครื่องนี้ ก่อน"
-                    " ระบบตั้ง Thumbprint ให้เอง) หรือ firewall บล็อก")
-        raise WinRMError(f"เชื่อมต่อ {host}:{port} ไม่ได้ ({e.__class__.__name__}: {e}){hint}") from e
+    except ssl.SSLError as e:
+        raise WinRMError(f"ใบรับรอง WinRM ไม่ตรงกับ thumbprint ที่บันทึกไว้ (TLS กับ {host}:{port} ไม่สำเร็จ: {e})", "cert") from e
+    except OSError as e:
+        raise WinRMError(f"ต่อพอร์ต {port} ไม่ได้ (เครื่องดับ หรือ firewall บล็อก) - {host}:{port} "
+                         f"{e.__class__.__name__}: {e}", "port") from e
     if not der:
         raise WinRMError(f"{host}:{port} ไม่ได้ส่งใบรับรองมา")
     return hashlib.sha1(der).hexdigest().upper()
@@ -65,8 +100,12 @@ def server_thumbprint(host, port, timeout=10):
 class Session:
     """session WinRM 1 ตัวต่อเครื่อง (ไม่ thread-safe: ใช้จาก worker ของเครื่องนั้นเท่านั้น)"""
 
-    def __init__(self, host, port, user, password, thumbprint, timeout=20, on_learn=None):
+    def __init__(self, host, port, user, password, thumbprint, timeout=20, on_learn=None, name="",
+                 max_minutes=SESSION_MAX_MINUTES, max_mb=SESSION_MAX_MB, log=print):
         self.host, self.port, self.user = host, int(port), user
+        self.name = name or host
+        self.max_minutes, self.max_mb = max_minutes, max_mb
+        self.log = log
         self.password, self.thumbprint = password, norm_thumb(thumbprint)
         self.timeout = int(timeout)
         self.pool = None
@@ -92,8 +131,8 @@ class Session:
         if learning:
             self.thumbprint = got
         if got != self.thumbprint:
-            raise WinRMError(f"ใบรับรองไม่ตรง: เครื่องส่ง {got} แต่ตั้งไว้ {self.thumbprint} - ไม่เชื่อมต่อ "
-                             "(ถ้าติดตั้งใหม่ ให้ Scan certificate อีกครั้ง)")
+            raise WinRMError(f"ใบรับรอง WinRM ไม่ตรงกับ thumbprint ที่บันทึกไว้: เครื่องส่ง {got} แต่ตั้งไว้ {self.thumbprint} "
+                             "- ไม่เชื่อมต่อ (ถ้าติดตั้งใหม่ ให้ Scan certificate อีกครั้ง)", "cert")
         wsman = WSMan(
             self.host, port=self.port, ssl=True, auth="ntlm", encryption="auto",
             username=self.user, password=self.password, cert_validation=False,
@@ -106,13 +145,15 @@ class Session:
         except Exception as e:  # noqa: BLE001
             if learning:
                 self.thumbprint = ""
-            raise WinRMError(_friendly(e)) from e
+            kind, _ = classify(e)
+            raise WinRMError(_friendly(e), kind) from e
         self.pool = pool
         self.opened = time.time()
         if learning and self.on_learn:
             self.on_learn(got)
 
     def close(self):
+        """ปิด shell บน Windows จริง (RunspacePool.close -> WSMan Delete) ไม่ใช่แค่ทิ้ง object"""
         if self.pool is not None:
             try:
                 self.pool.close()
@@ -120,12 +161,47 @@ class Session:
                 pass
         self.pool = None
 
-    def expired(self):
-        return self.pool is not None and time.time() - self.opened > SESSION_MAX_AGE
+    def age_seconds(self):
+        return time.time() - self.opened if self.pool is not None else 0.0
+
+    def needs_recycle(self, ws_mb=None):
+        """เหตุผลที่ควรเปิด session ใหม่ (age / memory) หรือ None · ws_mb = RAM ของ wsmprovhost จาก Get-CMMetrics"""
+        if self.pool is None:
+            return None
+        if self.max_minutes and self.age_seconds() > self.max_minutes * 60:
+            return "age"
+        try:
+            if self.max_mb and ws_mb is not None and float(ws_mb) > float(self.max_mb):
+                return "memory"
+        except (TypeError, ValueError):
+            pass
+        return None
+
+    def recycle(self, reason, ws_mb=None):
+        """ปิด shell เก่าแล้วให้คำสั่งถัดไปเปิดใหม่ (เรียกระหว่างรอบเท่านั้น ไม่ตัดกลางคำสั่ง)"""
+        ram = f" ram={float(ws_mb):.0f}MB" if isinstance(ws_mb, (int, float)) else ""
+        self.log(f"[WINRM] INFO {self.name} recycle session reason={reason} age={self.age_seconds() / 60:.1f}min{ram}"
+                 f" (limit {self.max_minutes}min / {self.max_mb}MB)")
+        self.close()
 
     def call(self, cmd, params=None):
-        """เรียก Get-CM* 1 ครั้ง คืน dict (JSON ที่ฟังก์ชันคืนมา)"""
-        if self.pool is None or self.expired():
+        """เรียก Get-CM* 1 ครั้ง คืน dict · shell ถูกปิด / เกินโควตา -> เปิด session ใหม่แล้วลองซ้ำ 1 ครั้ง"""
+        try:
+            return self._call(cmd, params)
+        except WinRMError as e:
+            if e.kind != "quota":
+                raise
+            self.log(f"[WINRM] INFO {self.name} {cmd}: shell closed by Windows ({str(e)[:120]}) -> new session, retry once")
+            self.close()
+            try:
+                return self._call(cmd, params)
+            except WinRMError as e2:
+                if e2.kind == "quota":
+                    raise WinRMError("session ถูกปิดเพราะใช้หน่วยความจำเกินโควตา (เปิดใหม่แล้วยังไม่สำเร็จ)", "quota") from e2
+                raise
+
+    def _call(self, cmd, params=None):
+        if self.pool is None:
             self.open()
         ps = PowerShell(self.pool)
         ps.add_cmdlet(cmd)
@@ -138,10 +214,14 @@ class Session:
             out = ps.invoke()
         except Exception as e:  # noqa: BLE001
             self.close()
-            raise WinRMError(_friendly(e)) from e
+            kind, _ = classify(e)
+            raise WinRMError(_friendly(e), kind) from e
         if ps.had_errors:
             msg = "; ".join(str(x) for x in ps.streams.error)[:500] or "error"
-            raise WinRMError(f"{cmd}: {msg}")
+            kind, _ = classify(Exception(msg))
+            if kind == "quota":                     # shell ใช้ต่อไม่ได้แล้ว
+                self.close()
+            raise WinRMError(f"{cmd}: {msg}", kind if kind == "quota" else "")
         text = "".join(str(o) for o in out if o is not None)
         try:
             return json.loads(text) if text else {}
@@ -150,6 +230,10 @@ class Session:
 
 
 def _friendly(e):
+    kind, text = classify(e)
+    if kind:
+        detail = str(e)[:160]
+        return f"{text} - {detail}" if kind != "quota" else f"{text} ({detail})"
     s = f"{e.__class__.__name__}: {e}"
     low = s.lower()
     if "concurrent shells" in low or "maximum number of" in low and "shell" in low:

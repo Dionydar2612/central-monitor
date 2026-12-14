@@ -1457,6 +1457,153 @@ class WindowsShellQuota(unittest.TestCase):
         self.assertIn("ค้าง", msg)
 
 
+class WindowsSessionRecycle(unittest.TestCase):
+    """WinRM is not responding เป็นช่วง ๆ: เปิด session ใหม่ตามอายุ / RAM ระหว่างรอบ + ลองซ้ำ 1 ครั้งเมื่อ shell ถูกปิด"""
+
+    def _patch(self, script):
+        """Pool / PowerShell ปลอม · script = list ของผลลัพธ์ invoke ตามลำดับ (Exception = โยน)"""
+        import winrm_client
+        st = {"opened": 0, "closed": 0, "calls": []}
+
+        class Pool:
+            def __init__(self, *a, **k): pass
+            def open(self): st["opened"] += 1
+            def close(self): st["closed"] += 1
+
+        class Streams:
+            error = []
+
+        class PS:
+            def __init__(self, pool): self.had_errors, self.streams = False, Streams()
+            def add_cmdlet(self, c): st["calls"].append(c)
+            def add_parameter(self, *a): pass
+            def invoke(self):
+                r = script.pop(0)
+                if isinstance(r, Exception):
+                    raise r
+                return [json.dumps(r)]
+
+        self._orig = (winrm_client.server_thumbprint, getattr(winrm_client, "RunspacePool", None),
+                      getattr(winrm_client, "WSMan", None), getattr(winrm_client, "PowerShell", None), winrm_client.HAVE_PYPSRP)
+        winrm_client.server_thumbprint = lambda h, p: "AA" * 20
+        (winrm_client.RunspacePool, winrm_client.WSMan, winrm_client.PowerShell,
+         winrm_client.HAVE_PYPSRP) = Pool, (lambda *a, **k: None), PS, True
+        return st
+
+    def tearDown(self):
+        import winrm_client
+        if getattr(self, "_orig", None):
+            (winrm_client.server_thumbprint, winrm_client.RunspacePool, winrm_client.WSMan,
+             winrm_client.PowerShell, winrm_client.HAVE_PYPSRP) = self._orig
+
+    def _session(self, logs, **kw):
+        import winrm_client
+        return winrm_client.Session("h", 5986, "u", "p", "AA" * 20, name="win-r", log=logs.append, **kw)
+
+    def test_recycle_by_age(self):
+        st, logs = self._patch([{"a": 1}, {"a": 2}]), []
+        s = self._session(logs, max_minutes=60)
+        self.assertEqual(s.call("Get-CMVersion"), {"a": 1})
+        self.assertIsNone(s.needs_recycle())
+        s.opened -= 61 * 60                                     # อายุ 61 นาที
+        self.assertEqual(s.needs_recycle(), "age")
+        s.recycle("age")
+        self.assertEqual(st["closed"], 1)                       # ปิด shell บน Windows จริง
+        self.assertFalse(s.is_open)
+        self.assertEqual(s.call("Get-CMVersion"), {"a": 2})     # คำสั่งถัดไปเปิดใหม่เอง
+        self.assertEqual(st["opened"], 2)
+        self.assertRegex(logs[0], r"INFO win-r recycle session reason=age age=6\d\.\dmin")
+
+    def test_recycle_by_ram_between_rounds(self):
+        import windows_pull
+        st, logs = self._patch([{"x": 1}]), []
+        w = windows_pull.Worker("win-r")
+        w.configure({"site": {"name": "s"}, "storage": {}, "scheduler": {}},
+                    {"name": "win-r", "type": "winrm", "winrm": {"session_max_mb": 120}})
+        self.assertEqual(windows_pull.winrm_settings(w.target)["session_max_minutes"], 60)   # ไม่ตั้ง = ค่าเริ่มต้น
+        s = self._session(logs)
+        s.max_mb = windows_pull.winrm_settings(w.target)["session_max_mb"]
+        s.call("Get-CMVersion")
+        w.session = s
+        w.last_metrics = {"self": {"ws_mb": 180.0}}
+        w.metrics_at = s.opened - 1                             # ค่าก่อนเปิด session นี้ -> ไม่ใช้
+        self.assertIsNone(w.maybe_recycle(s))
+        w.metrics_at = s.opened + 1
+        w.last_metrics = {"self": {"ws_mb": 110.0}}             # ต่ำกว่า 120 ที่ตั้งไว้
+        self.assertIsNone(w.maybe_recycle(s))
+        w.last_metrics = {"self": {"ws_mb": 180.0}}
+        self.assertEqual(w.maybe_recycle(s), "memory")
+        self.assertEqual(st["closed"], 1)
+        self.assertIn("reason=memory", logs[-1])
+        self.assertIn("ram=180MB", logs[-1])
+
+    def test_retry_after_shell_closed_no_alert(self):
+        import windows_pull
+        st, logs = self._patch([RuntimeError("WSManFaultError: The WS-Management service cannot process the request "
+                                             "because the request exceeded MaxMemoryPerShellMB quota (0x803381A6)"),
+                                {"ok": True}]), []
+        s = self._session(logs)
+        self.assertEqual(s.call("Get-CMMetrics"), {"ok": True})
+        self.assertEqual(st["opened"], 2)                        # เปิดใหม่แล้วลองซ้ำ 1 ครั้ง
+        self.assertTrue(any("retry once" in x for x in logs))
+        # ผ่านทาง Worker: สำเร็จหลัง retry = ไม่นับล้ม ไม่มี last_error (sensor Availability ไม่ DOWN)
+        st2 = self._patch([RuntimeError("Shell was not found (0x80338029)"), {"ok": 1}])
+        w = windows_pull.Worker("win-r")
+        w.configure({"site": {"name": "s"}, "storage": {}, "scheduler": {}}, {"name": "win-r", "type": "winrm"})
+        w.session = self._session(logs)
+        self.assertEqual(w._soft("x", w.session.call, "Get-CMVersion"), {"ok": 1})
+        self.assertEqual((w.fails, w.last_error, dict(w.task_errors)), (0, "", {}))
+        self.assertEqual(st2["opened"], 2)
+        # ลองซ้ำแล้วยังโดน -> ข้อความแยกสาเหตุ
+        self._patch([RuntimeError("quota exceeded"), RuntimeError("quota exceeded")])
+        s = self._session(logs)
+        import winrm_client
+        with self.assertRaises(winrm_client.WinRMError) as cm:
+            s.call("Get-CMMetrics")
+        self.assertEqual(cm.exception.kind, "quota")
+        self.assertIn("session ถูกปิดเพราะใช้หน่วยความจำเกินโควตา", str(cm.exception))
+
+    def test_error_messages(self):
+        import winrm_client
+        cases = {
+            "port": ConnectionRefusedError("[Errno 111] Connection refused"),
+            "cert": RuntimeError("SSLError: certificate verify failed"),
+            "auth": RuntimeError("WSManFaultError: 401 Unauthorized"),
+            "quota": RuntimeError("exceeded MaxMemoryPerShellMB quota (0x803381A6)"),
+        }
+        want = {"port": "ต่อพอร์ต 5986 ไม่ได้ (เครื่องดับ หรือ firewall บล็อก)",
+                "cert": "ใบรับรอง WinRM ไม่ตรงกับ thumbprint ที่บันทึกไว้",
+                "auth": "ล็อกอิน WinRM ไม่สำเร็จ (รหัสผิดหรือหมดอายุ)",
+                "quota": "session ถูกปิดเพราะใช้หน่วยความจำเกินโควตา"}
+        for kind, e in cases.items():
+            self.assertEqual(winrm_client.classify(e), (kind, want[kind]))
+            self.assertTrue(winrm_client._friendly(e).startswith(want[kind]), kind)
+        self.assertEqual(winrm_client.classify(RuntimeError("something else")), ("", None))
+        # ต่อพอร์ตไม่ได้ / thumbprint ไม่ตรง ตอนเปิด session
+        logs = []
+        self._patch([])
+        winrm_client.server_thumbprint = lambda h, p: "BB" * 20
+        with self.assertRaises(winrm_client.WinRMError) as cm:
+            self._session(logs).open()
+        self.assertEqual(cm.exception.kind, "cert")
+        self.assertTrue(str(cm.exception).startswith(want["cert"]))
+        def down(h, p):
+            raise winrm_client.WinRMError("ต่อพอร์ต 5986 ไม่ได้ (เครื่องดับ หรือ firewall บล็อก) - h:5986", "port")
+        winrm_client.server_thumbprint = down
+        with self.assertRaises(winrm_client.WinRMError) as cm:
+            self._session(logs).open()
+        self.assertEqual(cm.exception.kind, "port")
+
+    def test_settings_validation(self):
+        sys.path.insert(0, os.path.join(ROOT, "web_dashboard", "backend"))
+        src = open(os.path.join(ROOT, "web_dashboard", "backend", "targets_service.py"), encoding="utf-8").read()
+        self.assertIn('"session_max_minutes", 5, 1440', src)
+        self.assertIn('"session_max_mb", 30, 4096', src)
+        html = open(os.path.join(ROOT, "web_dashboard", "frontend", "settings.html"), encoding="utf-8").read()
+        self.assertIn('id="w_smin"', html)
+        self.assertIn('id="w_smb"', html)
+
+
 class WindowsMemoryTotal(unittest.TestCase):
     def test_mem_total_fallback_from_inventory(self):
         """mem_total_mb = -1 (WMI ถูกปฏิเสธใน module เก่า) -> ใช้ ram_mb จาก inventory -> Memory Usage มีค่า"""

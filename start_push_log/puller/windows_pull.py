@@ -15,7 +15,9 @@ windows_pull.py - เก็บข้อมูลเครื่อง Windows �
     รหัสผ่านไม่อยู่ในไฟล์นี้: data/state/secrets/winrm/<ชื่อ>.json (เข้ารหัส, cm_secrets.py)
 
 ทำงานอย่างไร
-    1 thread ต่อเครื่อง ถือ WinRM session ค้างไว้ (เปิดใหม่ทุก 6 ชม.) เรียกฟังก์ชันอ่านตามรอบ
+    1 thread ต่อเครื่อง ถือ WinRM session ค้างไว้ เรียกฟังก์ชันอ่านตามรอบ
+    เปิด session ใหม่ระหว่างรอบเมื่ออายุ > winrm.session_max_minutes (60) หรือ RAM ของ session > winrm.session_max_mb (100)
+    (กัน Windows ตัด shell เพราะเกิน MaxMemoryPerShellMB แล้วกลายเป็น "WinRM is not responding")
         Get-CMMetrics     ทุก 30 วิ   -> แปลงเป็น metric ชื่อเดียวกับ node_exporter (ด้านล่าง)
         Get-CMEvents      ทุก log_interval (2 นาที)  Event log ระดับ Warning ขึ้นไป -> data/buffer -> OpenSearch
         Get-CMLogTail     ทุก log_interval            ไฟล์ log ที่ตั้งไว้ (ไม่เก็บ INFO) -> data/buffer
@@ -77,8 +79,18 @@ def winrm_settings(t):
     except (TypeError, ValueError):
         port = 5986
     logs = [str(x) for x in (w.get("event_logs") or DEFAULT_EVENT_LOGS) if str(x).strip()]
+
+    def num(key, default, lo, hi):
+        try:
+            v = int(w.get(key))
+        except (TypeError, ValueError):
+            return default
+        return min(max(v, lo), hi)
     return {"port": port, "user": str(w.get("user") or "cm-monitor"),
-            "thumbprint": winrm_client.norm_thumb(w.get("thumbprint")), "event_logs": logs[:10]}
+            "thumbprint": winrm_client.norm_thumb(w.get("thumbprint")), "event_logs": logs[:10],
+            # recycle session: ไม่ตั้ง = ค่าเริ่มต้น (เครื่องเดิมไม่ต้องแก้ config)
+            "session_max_minutes": num("session_max_minutes", winrm_client.SESSION_MAX_MINUTES, 5, 1440),
+            "session_max_mb": num("session_max_mb", winrm_client.SESSION_MAX_MB, 30, 4096)}
 
 
 # ---------------------------------------------------------------------------
@@ -382,6 +394,7 @@ class Worker(threading.Thread):
         self.history_at = 0.0
         self.busy = False
         self.last_metrics = {}
+        self.metrics_at = 0.0                 # เวลาที่ได้ last_metrics (ใช้ RAM ของ session เฉพาะค่าที่วัดหลังเปิด session นี้)
         self.task_errors = {}                 # งานที่ล้มแต่ session ยังดี (เช่น สิทธิ์ไม่พอ) -> เตือน ไม่หยุดงานอื่น
         self.call_lock = threading.Lock()     # session ใช้ได้ทีละงาน (รอบปกติ / ปุ่มบนหน้าเว็บ)
 
@@ -418,9 +431,25 @@ class Worker(threading.Thread):
                 cm_secrets.set_pin(name, tp)
                 print(f"[WINRM] {name} certificate {tp} remembered (first successful login)")
             self.session = winrm_client.Session(self.target.get("host"), w["port"], w["user"], password, thumb,
-                                                on_learn=None if thumb else learn)
+                                                on_learn=None if thumb else learn, name=name)
+        self.session.max_minutes, self.session.max_mb = w["session_max_minutes"], w["session_max_mb"]
         self.session_key = key
         return self.session
+
+    def session_ram_mb(self, s):
+        """RAM ของ wsmprovhost ของ session ปัจจุบัน (self.ws_mb จาก Get-CMMetrics) · ค่าเก่าจาก session ก่อนหน้า -> None"""
+        if not s.is_open or self.metrics_at <= s.opened:
+            return None
+        return (self.last_metrics.get("self") or {}).get("ws_mb")
+
+    def maybe_recycle(self, s):
+        """ต้นรอบ (ยังไม่มีคำสั่งค้าง): อายุ / RAM เกิน -> ปิด shell เก่า คำสั่งแรกของรอบนี้เปิดใหม่เอง
+        -> metric ยังได้ในรอบเดียวกัน (ไม่ stale / sensor ไม่ DOWN)"""
+        ram = self.session_ram_mb(s)
+        reason = s.needs_recycle(ram)
+        if reason:
+            s.recycle(reason, ram)
+        return reason
 
     def _soft(self, key, fn, *args):
         """ทำงานหนึ่งอย่าง: คำสั่งบนเครื่องล้ม (session ยังต่ออยู่) = จำเป็นคำเตือนแล้วทำงานอื่นต่อ
@@ -461,6 +490,7 @@ class Worker(threading.Thread):
         m = s.call("Get-CMMetrics")
         self.metrics.update(m)
         self.last_metrics = m
+        self.metrics_at = time.time()
         cpu = next((r.get("v") for r in m.get("values") or [] if r.get("k") == "cpu_pct"), None)
         self.busy = cpu is not None and cpu >= BUSY_CPU
         self.last_ok = time.time()
@@ -635,6 +665,7 @@ class Worker(threading.Thread):
             self.call_lock.acquire()
             try:
                 s = self._session()
+                self.maybe_recycle(s)
                 st = _load_state().get(name) or {}
                 changed = False
                 if self._due("inventory", INVENTORY_EVERY):
@@ -742,7 +773,10 @@ def status(name):
         return None
     return {"connected": bool(w.session and w.session.is_open), "last_ok": w.last_ok or None,
             "last_error": w.last_error, "fails": w.fails, "module": w.metrics.module,
-            "warnings": dict(w.task_errors)}
+            "warnings": dict(w.task_errors),
+            "session": ({"age_min": round(w.session.age_seconds() / 60, 1), "ram_mb": w.session_ram_mb(w.session),
+                         "max_minutes": w.session.max_minutes, "max_mb": w.session.max_mb}
+                        if w.session and w.session.is_open else None)}
 
 
 def all_status():

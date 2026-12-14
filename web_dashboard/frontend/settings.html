@@ -138,6 +138,8 @@
 <div class="st-f" data-f="winrm.port"><label for="w_port">WinRM HTTPS port</label><input id="w_port" inputmode="numeric" value="5986"><div class="st-err"></div></div>
 <div class="st-f" hidden><label for="w_user">User</label><input id="w_user" autocomplete="off" value="cm-monitor"></div>
 <div class="st-f" data-f="winrm.event_logs"><label for="w_evlogs">Event log ที่เก็บ (Warning ขึ้นไป)</label><input id="w_evlogs" autocomplete="off" value="System, Application"><small>คั่นด้วย , เช่น System, Application, Microsoft-Windows-TaskScheduler/Operational</small><div class="st-err"></div></div>
+<div class="st-f" data-f="winrm.session_max_minutes"><label for="w_smin">เปิด session ใหม่ทุก (นาที)</label><input id="w_smin" inputmode="numeric" placeholder="60"><div class="st-err"></div></div>
+<div class="st-f" data-f="winrm.session_max_mb"><label for="w_smb">หรือเมื่อ RAM ของ session เกิน (MB)</label><input id="w_smb" inputmode="numeric" placeholder="100"><div class="st-err"></div></div>
 </div>
 <div style="margin-top:8px"><button class="st-btn sm" id="w_test" type="button">ทดสอบการเชื่อมต่อ</button> <span id="w_msg" class="st-msg" role="status"></span></div>
 <details id="w_adv" style="margin-top:12px"><summary style="cursor:pointer;font-size:13px">ตั้งค่าเอง (ขั้นสูง · ปกติไม่ต้องกรอก)</summary>

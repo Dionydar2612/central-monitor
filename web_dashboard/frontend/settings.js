@@ -416,6 +416,7 @@ function openForm(t) {
     acctToggle();
     $("w_thumb").value = w.thumbprint || "";
     $("w_evlogs").value = (w.event_logs || ["System", "Application"]).join(", ");
+    $("w_smin").value = w.session_max_minutes ?? ""; $("w_smb").value = w.session_max_mb ?? "";   /* ว่าง = 60 นาที / 100 MB */
     $("w_pass").value = "";
     $("w_pass").placeholder = t && t.has_password ? "•••••••• บันทึกไว้แล้ว (เว้นว่าง = ใช้รหัสเดิม)" : "เว้นว่าง = ระบบตั้งให้ตอนติดตั้ง";
     $("w_thumb_hint").textContent = w.thumbprint ? "central ไม่ส่งรหัสผ่านถ้าใบรับรองไม่ตรง (กันเครื่องปลอม)"
@@ -495,7 +496,8 @@ function readForm() {
         type: formType(),
         ...(formType() === "winrm" ? {
             winrm: { port: $("w_port").value.trim() || 5986, user: winUser(),
-                     thumbprint: $("w_thumb").value.trim(), event_logs: $("w_evlogs").value.split(",").map(x => x.trim()).filter(Boolean) },
+                     thumbprint: $("w_thumb").value.trim(), event_logs: $("w_evlogs").value.split(",").map(x => x.trim()).filter(Boolean),
+                     session_max_minutes: $("w_smin").value.trim(), session_max_mb: $("w_smb").value.trim() },
             password: winPass(),
         } : {}),
         ...(formType() === "agent" ? { agent: agentRead() } : {}),
