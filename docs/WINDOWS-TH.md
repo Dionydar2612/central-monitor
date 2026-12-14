@@ -1,7 +1,7 @@
 # เครื่อง Windows แบบไม่ลง agent (WinRM · อ่านอย่างเดียว)
 
 central ดึงข้อมูลเองผ่าน **WinRM HTTPS (5986)** เข้า **JEA endpoint `CentralMonitor`** ด้วยบัญชี `cm-monitor` (ไม่ใช่ admin)
-ซึ่งเรียกได้แค่ฟังก์ชันอ่าน `Get-CM*` 7 ตัว · บนเครื่อง Windows **ไม่มี service / scheduled task / agent / ไฟล์ข้อมูล** ของเรา
+ซึ่งเรียกได้แค่ฟังก์ชันอ่าน `Get-CM*` 8 ตัว · บนเครื่อง Windows **ไม่มี service / scheduled task / agent** ของเรา (มีแค่ log วินิจฉัยเมื่อมีปัญหา ดู *Log บนเครื่อง*)
 เครื่อง Windows ไม่ต้องต่อกลับไปหา central (เหมาะกับ network ที่ central → Windows ได้ทางเดียว)
 
 ทุกอย่างทำจากหน้าเว็บ: **Settings > + Add target > ชนิดเครื่อง = Windows** (admin)
@@ -31,7 +31,7 @@ Settings > **+ Add target** > ชนิดเครื่อง *Windows (WinRM 
 
 เพิ่มโฟลเดอร์ log ทีหลัง: แก้แท็บ Log > ติดตั้งซ้ำ (วิธี 1 หรือ 2) หรือแก้ `LogPaths=` เองแล้วรัน `setup-cm-monitor.bat`
 เปลี่ยนรหัส: ติดตั้งซ้ำด้วยวิธี 1 (ออกรหัสใหม่ให้) หรือ `reset-password-cm-monitor.bat` แล้วใส่รหัสใน *ตั้งค่าเอง (ขั้นสูง)*
-ถอน: `remove-cm-monitor.bat` · ตรวจ: `check-cm-monitor.bat` (อ่านอย่างเดียว) · รัน setup เองแบบเดิม (ไม่ใช้ zip จากหน้าเว็บ): กรอกรหัส + Thumbprint ที่ setup แสดงใน *ตั้งค่าเอง (ขั้นสูง)*
+ถอน: `remove-cm-monitor.bat` · ตรวจ: `check-cm-monitor.bat` (อ่านอย่างเดียว · บันทึกรายงานไว้ที่ `logs\check-*.log`) · รัน setup เองแบบเดิม (ไม่ใช้ zip จากหน้าเว็บ): กรอกรหัส + Thumbprint ที่ setup แสดงใน *ตั้งค่าเอง (ขั้นสูง)*
 
 ### ใช้บัญชีที่มีอยู่แล้ว (ไม่สร้าง user cm-monitor)
 
@@ -129,7 +129,7 @@ session ที่เปิดค้างนาน RAM ของ `wsmprovhost.ex
 
 ## 4. ประหยัดดิสก์
 
-- Windows: ไฟล์ตั้งค่า < 50 KB ไม่เขียนข้อมูลระหว่างทำงาน (ตำแหน่ง event / offset ไฟล์เก็บที่ central: `data/state/winrm-state.json`)
+- Windows: ไฟล์ตั้งค่า < 50 KB · ระหว่างทำงานเขียนแค่ log วินิจฉัยเมื่อมีปัญหา (≤ 5 MB / วัน เก็บ 14 วัน) · ตำแหน่ง event / offset ไฟล์เก็บที่ central: `data/state/winrm-state.json`
 - Prometheus: ~40–80 series ต่อเครื่อง (ไม่มี label ที่เปลี่ยนบ่อยเช่น PID) · อายุตาม `PROMETHEUS_RETENTION`
 - OpenSearch: เฉพาะ Warning / Error / Critical (ตาม `storage.store_info_logs`) · ข้อความ event ตัดที่ 2 KB · ใช้ `collapse_repeats` ได้เหมือน Linux
 
@@ -150,6 +150,35 @@ puller (windows_pull.py) ── WinRM HTTPS 5986 ──> JEA CentralMonitor (Win
 - sensor *WinRM collection* แทน *Log pull (SSH)* · Availability ของ Windows = WinRM ตอบภายใน 120 วินาที
 
 ## 6. แก้ปัญหา
+
+### Log บนเครื่อง (module 1.1.6+)
+
+อยู่ในโฟลเดอร์ `logs` ข้างไฟล์ที่แตกจาก zip (โฟลเดอร์เดียวกับ log การติดตั้ง) · ติดตั้งจากหน้าเว็บ (ไม่มี zip): `C:\ProgramData\CentralMonitor\logs`
+
+| ไฟล์ | เขียนเมื่อ | มีอะไร |
+| --- | --- | --- |
+| `setup-*.log` / `remove-*.log` | รัน setup / remove | ทุกขั้นตอนการติดตั้ง / ถอน |
+| `cm-monitor-YYYYMMDD.log` | central เรียกข้อมูลแล้วมีปัญหา | ดูด้านล่าง · ≤ 5 MB / วัน เก็บ 14 วัน |
+| `check-*.log` | รัน `check-cm-monitor.bat` | รายงานทั้งหมดที่แสดงบนจอ (เก็บ 10 ไฟล์ล่าสุด) |
+
+ตัวอย่าง `cm-monitor-YYYYMMDD.log` (1 บรรทัด = เวลา · ระดับ · PID ของ session · เกิดอะไร · `=> CAUSE:` สาเหตุที่น่าจะเป็น):
+
+```
+2026-12-14 09:00:02 INFO  [pid 4120] new WinRM session: module 1.1.6, user WIN01\cm-monitor, PowerShell 5.1... (events since ... follow, if any)
+2026-12-14 09:00:02 EVENT [pid 4120] WinRM event 142 (Error) at 2026-12-14 08:41:10: ... MaxMemoryPerShellMB ... => CAUSE: the session used more memory than MaxMemoryPerShellMB, Windows closed the shell
+2026-12-14 09:20:31 WARN  [pid 4120] session memory 104 MB after Get-CMMetrics, session age 20 min (...)
+2026-12-14 09:25:00 ERROR [pid 4120] Get-CMLogTail -Path D:\App\logs\a.log: UnauthorizedAccessException: ... (CentralMonitor.psm1 line 590: ...) => CAUSE: ...
+2026-12-14 09:30:12 WARN  [pid 4120] Get-CMInventory slow: 7.4 s (machine busy?)
+```
+
+- **INFO** ทุกครั้งที่ central เปิด session ใหม่ (ปกติชั่วโมงละครั้ง) แล้วตามด้วย **EVENT** = warning / error ของ WinRM (Microsoft-Windows-WinRM/Operational) และ wsmprovhost.exe crash ตั้งแต่บรรทัดล่าสุด → ใช้ดูว่า session ก่อนหน้าจบเพราะอะไร (เกินหน่วยความจำ / shell เต็ม / ล็อกอินไม่ผ่าน / timeout)
+- **ERROR** คำสั่ง `Get-CM*` ล้ม: ชื่อคำสั่ง + ค่าที่ส่ง + ข้อความ error + บรรทัดใน module · **WARN** คำสั่งช้า > 5 วิ / RAM ของ session ≥ 100 MB
+- ข้อความเดิมซ้ำทุกรอบ → เขียนครั้งเดียวต่อ 30 นาที · ไม่มีปัญหา = ไม่เขียนอะไร (นอกจาก INFO ตอนเปิด session)
+- บัญชี cm-monitor เขียนได้เฉพาะโฟลเดอร์นี้ (setup ให้สิทธิ์ Modify, ชื่อโฟลเดอร์อยู่ใน `C:\ProgramData\CentralMonitor\log-dir.txt` ที่แก้ได้เฉพาะ admin) · remove-cm-monitor เอาสิทธิ์ออก (ไฟล์ log ยังอยู่)
+- ย้าย / ลบโฟลเดอร์ zip แล้ว → ไม่มี log (check-cm-monitor เตือน) รัน setup ใหม่จากที่ใหม่
+- `check-cm-monitor.bat` แสดง *Why WinRM sessions ended (last 24 h)* + 20 บรรทัดล่าสุดของ log นี้ด้วย
+- module เปลี่ยนเป็น 1.1.6 → อัปเดตบนเครื่อง (Settings > Edit เครื่อง > อัปเดตบนเครื่อง) หรือรัน setup ซ้ำ
+
 
 | อาการ | สาเหตุ / ทางแก้ |
 | --- | --- |

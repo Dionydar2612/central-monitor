@@ -8,6 +8,8 @@
 #   - service cm-agent    : Fluent Bit, reads windows_exporter + Event Log + log files
 #                           and sends them to central over HTTPS (port 4318) with a token
 #   - task CentralMonitorInventory (only when Software=1): installed programs + listening ports
+#   - task CentralMonitorDiag (every 10 min): diagnostic log when something is wrong
+#     -> logs\cm-agent-YYYYMMDD.log next to this file (installed from the web page: ProgramData\central-monitor-agent\logs)
 # Mode=pull (this machine cannot reach central, but central can reach it):
 #   no Fluent Bit / token; cm-exporter listens on 0.0.0.0:ExporterPort with a firewall rule for the
 #   central IP only, central reads it; logs = task CentralMonitorLogs (cm-logs.ps1 -> textfile)
@@ -309,6 +311,27 @@ try {
         Remove-Item (Join-Path $TextDir 'cm_logs.prom') -Force -ErrorAction SilentlyContinue
     }
 
+    # diagnostic log (cm-diag.ps1): services / Fluent Bit errors / central reachable / exporter / buffer / tasks
+    $DiagTask = 'CentralMonitorDiag'
+    $RunLogDir = $LogDir
+    if ($Here.TrimEnd('\') -ieq (Join-Path $env:ProgramData 'CentralMonitor-setup')) { $RunLogDir = Join-Path $DataDir 'logs' }
+    try {
+        $DiagScript = Join-Path $InstallDir 'cm-diag.ps1'
+        Copy-Item (Join-Path $Here 'cm-diag.ps1') $DiagScript -Force
+        $svcs = @(); if (-not $Pull) { $svcs += $Svc }; if ($UseMetrics) { $svcs += $ExpSvc }
+        $tasks = @(); if ($UseSoftware) { $tasks += $InvTask }; if ($Pull -and $UseLogs) { $tasks += $LogsTask }
+        $dc = [ordered]@{ log_dir = $RunLogDir; services = $svcs; tasks = $tasks; exporter_port = $(if ($UseMetrics) { $ExpPort } else { 0 })
+                          central = $(if ($Pull) { '' } else { $Central }); port = $(if ($Pull) { 0 } else { [int]$Port }) }
+        [IO.File]::WriteAllText((Join-Path $DataDir 'diag.json'), ($dc | ConvertTo-Json -Compress), (New-Object Text.UTF8Encoding($false)))
+        Remove-Item (Join-Path $DataDir 'diag-state.json') -Force -ErrorAction SilentlyContinue
+        $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$DiagScript`""
+        $trg = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(3) -RepetitionInterval (New-TimeSpan -Minutes 10) -RepetitionDuration (New-TimeSpan -Days 3650)
+        $pr  = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+        $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit (New-TimeSpan -Minutes 2) -StartWhenAvailable -MultipleInstances IgnoreNew -Priority 7
+        Register-ScheduledTask -TaskName $DiagTask -Action $act -Trigger $trg -Principal $pr -Settings $set -Force | Out-Null
+        Ok "diagnostic log: $RunLogDir\cm-agent-YYYYMMDD.log (task $DiagTask every 10 min, writes only when something is wrong)"
+    } catch { Warn "diagnostic log not set up: $($_.Exception.Message)" }
+
     if ($Pull) {
         & icacls.exe $DataDir /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
         Step '6/7 Fluent Bit - not used in pull mode'
@@ -411,6 +434,8 @@ if ($exitCode -eq 0) {
     Say "the machine shows up in Central Monitor within about $([Math]::Max(1, [Math]::Ceiling(2 * [Math]::Max($HbInt, $MetricsInt) / 60))) minute(s)"
 } else { Say 'RESULT: FAILED - see the message above and the log file' 'Red' }
 Say "log: $LogFile"
+$rld = Get-Variable -Name RunLogDir -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+if ($rld) { Say "diagnostic log (while running): $rld\cm-agent-YYYYMMDD.log" }
 
 # the token must not stay in the config next to the .bat
 try {

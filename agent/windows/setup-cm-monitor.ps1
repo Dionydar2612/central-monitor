@@ -12,6 +12,8 @@
 #   - WinRM HTTPS listener on 5986 with a self-signed certificate (only if no HTTPS listener exists)
 #   - Windows Firewall rule: TCP 5986 from the central IP only
 #   - allowed-paths.txt (log files central may read) + read permission on those folders
+#   - diagnostic log of the JEA session: <this folder>\logs\cm-monitor-YYYYMMDD.log (install from the web page:
+#     %ProgramData%\CentralMonitor\logs) - cm-monitor may write ONLY in that folder (log-dir.txt names it)
 #
 # What it does NOT do: no service, no scheduled task, no agent, no reboot, no change to
 # the existing WinRM HTTP listener / TrustedHosts / other endpoints / other software.
@@ -37,7 +39,7 @@ $ModDir    = Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules\CentralMonit
 $RuleName  = 'CentralMonitor-WinRM-HTTPS'
 $ManiPath  = Join-Path $DataDir 'manifest.json'
 $CredPath  = Join-Path $DataDir 'cm-monitor-credential.txt'
-$Version   = '1.1.5'
+$Version   = '1.1.6'
 
 # Source of CentralMonitor.Native.<version>.dll, compiled ON THIS MACHINE by step 2 (no binary is shipped).
 # Read-only Win32 calls usable by a non-admin user (no process handle is opened):
@@ -661,6 +663,25 @@ try {
     $m.created['acl_dirs'] = @($grantDirs | Where-Object { $keepAcl -notcontains $_ })
     if ($keepAcl.Count -gt 0) { $m.created['acl_preexisting'] = @($keepAcl) }
     if ($rules.Count -eq 0) { Info 'LogPaths is empty - no log files can be read (Event Log still works)' }
+
+    # diagnostic log of the session (errors / slow calls / session memory / why Windows closed the shell):
+    # the logs folder next to this file; installed from the web page (temporary folder) -> ProgramData\CentralMonitor\logs
+    $RunLogDir = $LogDir
+    if ($Here.TrimEnd('\') -ieq (Join-Path $env:ProgramData 'CentralMonitor-setup')) { $RunLogDir = Join-Path $DataDir 'logs' }
+    try {
+        New-Item -ItemType Directory -Path $RunLogDir -Force | Out-Null
+        $prevRun = ''
+        if ($m.created.ContainsKey('run_log_dir') -and $m.created['run_log_dir']) { $prevRun = [string]$m.created['run_log_dir'] }
+        if ($prevRun -and $prevRun -ine $RunLogDir -and [System.IO.Directory]::Exists($prevRun)) {
+            & icacls.exe $prevRun /remove:g "*$userSid" | Out-Null
+            Info "write permission removed from the old log folder: $prevRun"
+        }
+        & icacls.exe $RunLogDir /grant "*${userSid}:(OI)(CI)M" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "icacls exit $LASTEXITCODE" }
+        [System.IO.File]::WriteAllText((Join-Path $DataDir 'log-dir.txt'), $RunLogDir, (New-Object System.Text.UTF8Encoding($false)))
+        $m.created['run_log_dir'] = $RunLogDir
+        Ok "diagnostic log: $RunLogDir\cm-monitor-YYYYMMDD.log (only when something goes wrong, 5 MB per day, kept 14 days)"
+    } catch { Warn "diagnostic log folder not set ($RunLogDir): $($_.Exception.Message)" }
     Save-Manifest $m
 
     # ----------------------------------------------------------- certificate + HTTPS listener
@@ -809,6 +830,8 @@ if ($exitCode -eq 0) {
     Say 'RESULT: FAILED - see the message above and the log file' 'Red'
 }
 Say "log: $LogFile"
+$mf = Get-Variable -Name m -Scope Script -ValueOnly -ErrorAction SilentlyContinue
+if ($null -ne $mf -and $mf.created.ContainsKey('run_log_dir')) { Say ('diagnostic log (while running): ' + [string]$mf.created['run_log_dir'] + '\cm-monitor-YYYYMMDD.log') }
 
 # the password from central must not stay in the config file next to the .bat
 try {

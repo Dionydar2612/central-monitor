@@ -23,7 +23,7 @@ foreach ($svc in @('cm-agent', 'cm-exporter')) {
         Say "[ OK ] removed service $svc" 'Green'
     }
 }
-foreach ($t in @('CentralMonitorInventory', 'CentralMonitorProbe', 'CentralMonitorNetstat', 'CentralMonitorNetSec', 'CentralMonitorLogs')) {
+foreach ($t in @('CentralMonitorInventory', 'CentralMonitorProbe', 'CentralMonitorNetstat', 'CentralMonitorNetSec', 'CentralMonitorLogs', 'CentralMonitorDiag')) {
     if (Get-ScheduledTask -TaskName $t -ErrorAction SilentlyContinue) {
         Unregister-ScheduledTask -TaskName $t -Confirm:$false -ErrorAction SilentlyContinue
         Say "[ OK ] removed task $t" 'Green'

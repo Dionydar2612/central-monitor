@@ -1,9 +1,10 @@
 # =====================================================================
 # check-cm-monitor.ps1 - READ-ONLY health check of Central Monitor agentless monitoring
-# Run it through check-cm-monitor.bat. Changes nothing.
+# Run it through check-cm-monitor.bat. Changes nothing (only saves this report to logs\check-*.log next to it).
 # Shows: endpoint + limits, listener, firewall, user + groups, allowed paths + permissions,
 #        resource use of the WinRM session process (wsmprovhost) of cm-monitor,
-#        recent logons of cm-monitor, disk used by our files.
+#        recent logons of cm-monitor, why WinRM sessions ended (last 24 h: WinRM event log + wsmprovhost
+#        crashes, with the likely cause), the last lines of the diagnostic log, disk used by our files.
 # =====================================================================
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Continue'
@@ -14,6 +15,36 @@ $DataDir  = Join-Path $env:ProgramData 'CentralMonitor'
 $ModDir   = Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules\CentralMonitor'
 $RuleName = 'CentralMonitor-WinRM-HTTPS'
 $script:Bad = 0
+
+# the whole report is also saved next to this file (keep the 10 newest)
+$Here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$RepDir = Join-Path $Here 'logs'
+$RepFile = Join-Path $RepDir ('check-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+try {
+    New-Item -ItemType Directory -Path $RepDir -Force | Out-Null
+    Get-ChildItem -Path $RepDir -Filter 'check-*.log' | Sort-Object Name -Descending | Microsoft.PowerShell.Utility\Select-Object -Skip 9 | Remove-Item -Force -ErrorAction SilentlyContinue
+    Start-Transcript -Path $RepFile -Force | Out-Null
+} catch { $RepFile = '' }
+
+function Get-Hint([string]$Text) {
+    # same wording as CentralMonitor.psm1 (Get-CMHint) and the alerts on central
+    $t = ([string]$Text).ToLowerInvariant()
+    if ($t -match 'maxmemorypershellmb|803381a6|2150859174|memory quota|quota') { return 'CAUSE: the session used more memory than MaxMemoryPerShellMB, Windows closed the shell' }
+    if ($t -match 'maxshellsperuser|concurrent shells|2150859046') { return 'CAUSE: too many open shells for this user (MaxShellsPerUser)' }
+    if ($t -match 'wsmprovhost') { return 'CAUSE: the WinRM session process (wsmprovhost.exe) crashed' }
+    if ($t -match 'access is denied|unauthorized|logon failure|unknown user name or bad password|password has expired|account is disabled|locked out') { return 'CAUSE: login or permission problem (wrong / expired password, account disabled)' }
+    if ($t -match 'certificate|ssl|tls|schannel') { return 'CAUSE: certificate / TLS problem on the WinRM HTTPS listener' }
+    if ($t -match 'idle|80338029|2150858793|timed out|timeout') { return 'CAUSE: timeout (machine busy, or no command within the idle timeout)' }
+    return ''
+}
+
+function Show-Event($e, [string]$Src) {
+    $msg = ([string]$e.Message -replace '\s*\r?\n\s*', ' | ')
+    if ($msg.Length -gt 400) { $msg = $msg.Substring(0, 400) + ' ...' }
+    Info ($e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss') + "  $Src " + $e.Id + ' ' + $e.LevelDisplayName + ': ' + $msg)
+    $h = Get-Hint ($Src + ' ' + $msg)
+    if ($h) { Write-Host "         => $h" -ForegroundColor Yellow }
+}
 
 function Ok([string]$m)   { Write-Host "[ OK ] $m" -ForegroundColor Green }
 function Info([string]$m) { Write-Host "       $m" }
@@ -161,6 +192,39 @@ try {
     if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { Info 'no logons in the last 24 h' } else { Info "cannot read Security log: $($_.Exception.Message)" }
 }
 
+Head 'Why WinRM sessions ended (last 24 h)'
+$evN = 0
+try {
+    $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-WinRM/Operational'; Level = @(1, 2, 3); StartTime = (Get-Date).AddHours(-24) } -MaxEvents 40 -ErrorAction Stop)
+    [array]::Reverse($ev)
+    foreach ($e in $ev) { Show-Event $e 'WinRM'; $evN++ }
+} catch { if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { Info "cannot read the WinRM event log: $($_.Exception.Message)" } }
+try {
+    $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = @('Application Error', 'Windows Error Reporting'); StartTime = (Get-Date).AddHours(-24) } -MaxEvents 100 -ErrorAction Stop |
+            Where-Object { [string]$_.Message -match 'wsmprovhost' })
+    [array]::Reverse($ev)
+    foreach ($e in $ev) { Show-Event $e 'wsmprovhost'; $evN++ }
+    if ($ev.Count -gt 0) { Bad "wsmprovhost.exe crashed $($ev.Count) time(s)" }
+} catch { }
+if ($evN -eq 0) { Ok 'no WinRM warnings / errors and no wsmprovhost crash' }
+
+Head 'Diagnostic log of the session (written by the module while central reads this machine)'
+$ld = ''
+try { $ld = ([System.IO.File]::ReadAllText((Join-Path $DataDir 'log-dir.txt'))).Trim() } catch { }
+if (-not $ld) { Info 'not set up (module 1.1.6+ / run setup-cm-monitor.bat again)' }
+elseif (-not [System.IO.Directory]::Exists($ld)) { Bad "folder not found: $ld (moved or deleted? run setup-cm-monitor.bat again)" }
+else {
+    Ok "folder: $ld"
+    $lf = @(Get-ChildItem -LiteralPath $ld -Filter 'cm-monitor-*.log' -File -ErrorAction SilentlyContinue | Sort-Object Name -Descending)
+    if ($lf.Count -eq 0) { Info '(no log yet - nothing went wrong, or central has not connected since setup)' }
+    else {
+        Info ("newest: " + $lf[0].Name + "  (" + $lf.Count + " file(s)) - last 20 lines:")
+        foreach ($l in @(Get-Content -LiteralPath $lf[0].FullName -Tail 20 -ErrorAction SilentlyContinue)) { Info ("  " + $l) }
+        $errN = @(Select-String -LiteralPath $lf[0].FullName -Pattern ' (ERROR|EVENT) ' -ErrorAction SilentlyContinue).Count
+        if ($errN -gt 0) { Bad "$errN ERROR / EVENT line(s) today - see the lines above" }
+    }
+}
+
 Head 'Disk used by Central Monitor on this machine'
 $sum = 0
 foreach ($d in @($DataDir, $ModDir)) {
@@ -169,6 +233,9 @@ foreach ($d in @($DataDir, $ModDir)) {
 Ok ("{0:N1} KB (module + settings; no data is stored here)" -f ($sum / 1KB))
 
 Write-Host ''
-if ($script:Bad -gt 0) { Write-Host "RESULT: $($script:Bad) WARNING(S)" -ForegroundColor Yellow; exit 2 }
-Write-Host 'RESULT: OK' -ForegroundColor Green
-exit 0
+if ($RepFile) { Write-Host "report saved: $RepFile" }
+$rc = 0
+if ($script:Bad -gt 0) { Write-Host "RESULT: $($script:Bad) WARNING(S)" -ForegroundColor Yellow; $rc = 2 }
+else { Write-Host 'RESULT: OK' -ForegroundColor Green }
+if ($RepFile) { try { Stop-Transcript | Out-Null } catch { } }
+exit $rc

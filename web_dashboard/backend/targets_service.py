@@ -1796,7 +1796,7 @@ def winrm_install_apply(name, status):
 
 AGENT_DIR = os.path.join(WINDOWS_SETUP_DIR, "cm-agent")
 AGENT_FILES = ("install-cm-agent.bat", "install-cm-agent.ps1", "uninstall-cm-agent.bat", "uninstall-cm-agent.ps1",
-               "cm-inventory.ps1", "cm-agent.lua", "cm-logs.ps1")
+               "cm-inventory.ps1", "cm-agent.lua", "cm-logs.ps1", "cm-diag.ps1")
 AGENT_BIN_DIR = os.environ.get("CENTRAL_AGENT_BIN_DIR", "/run/agent-bin")
 AGENT_CA_FILE = os.environ.get("CENTRAL_AGENT_CA_FILE", "/run/agent-tls/cert.pem")
 AGENT_BIN_PATTERNS = (re.compile(r"^fluent-bit-[0-9.]+-win64\.zip$"), re.compile(r"^windows_exporter-[0-9.]+-amd64\.exe$"))

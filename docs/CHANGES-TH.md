@@ -1,3 +1,12 @@
+# เพิ่มเติม (14 ธ.ค. 2026): log วินิจฉัยบนเครื่อง Windows (โฟลเดอร์ logs ข้าง zip)
+- WinRM (module 1.1.6): `logs\cm-monitor-YYYYMMDD.log` เขียนเมื่อมีปัญหา: คำสั่ง Get-CM* ล้ม (ข้อความ + บรรทัด) / ช้า > 5 วิ / RAM session ≥ 100 MB · ทุก session ใหม่บันทึก event ของ WinRM + wsmprovhost crash = เหตุที่ session ก่อนจบ · มี `=> CAUSE:` บอกสาเหตุ
+- cm-monitor เขียนได้เฉพาะโฟลเดอร์ logs นั้น (setup ให้สิทธิ์ / remove เอาออก) · ติดตั้งจากหน้าเว็บ → `C:\ProgramData\CentralMonitor\logs`
+- check-cm-monitor.bat: หัวข้อ *Why WinRM sessions ended (last 24 h)* + log ล่าสุด · บันทึกรายงานเป็น `logs\check-*.log`
+- cm-agent: task `CentralMonitorDiag` ทุก 10 นาที → `logs\cm-agent-YYYYMMDD.log` (service / Fluent Bit error / ต่อ central / exporter / buffer / RAM / task)
+- ≤ 5 MB / วัน เก็บ 14 วัน · ต้องอัปเดตบนเครื่อง (WinRM: อัปเดตบนเครื่อง / setup ซ้ำ · cm-agent: ติดตั้งซ้ำ) · คู่มือ docs/WINDOWS-TH.md §6, docs/WINDOWS-AGENT-TH.md
+
+---
+
 # แก้ (14 ธ.ค. 2026): Windows (WinRM) ขึ้น "WinRM is not responding" เป็นช่วง ๆ
 - เปิด session ใหม่อัตโนมัติระหว่างรอบ เมื่ออายุ > `winrm.session_max_minutes` (60) หรือ RAM ของ session > `winrm.session_max_mb` (100) · ปิด shell บน Windows จริง · log INFO ทุกครั้ง
 - shell ถูกปิด / เกินโควตากลางคำสั่ง → เปิดใหม่ลองซ้ำ 1 ครั้ง สำเร็จ = ไม่แจ้งเตือน

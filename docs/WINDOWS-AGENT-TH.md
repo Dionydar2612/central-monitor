@@ -64,5 +64,10 @@ task CentralMonitorInventory (Software) ทุก InventoryMinutes
 ## ตรวจปัญหา
 
 - บนเครื่อง: `Get-Service cm-agent, cm-exporter` · log `C:\ProgramData\central-monitor-agent\fluent-bit.log`
+- **log วินิจฉัย** `cm-agent-YYYYMMDD.log` ในโฟลเดอร์ `logs` ข้างไฟล์ที่แตกจาก zip (ติดตั้งจากหน้าเว็บ: `C:\ProgramData\central-monitor-agent\logs`)
+  task `CentralMonitorDiag` (SYSTEM, priority ต่ำ) ตรวจทุก 10 นาที เขียนเฉพาะเมื่อมีปัญหา (ซ้ำได้ชั่วโมงละครั้ง) และเมื่อหาย (`OK again`) · ≤ 5 MB / วัน เก็บ 14 วัน
+  - service cm-agent / cm-exporter ไม่ทำงาน หรือ crash แล้ว Windows เปิดใหม่ (event ของ Service Control Manager)
+  - บรรทัด `[error]` / `[warn]` ใหม่ของ Fluent Bit (รวมข้อความซ้ำ + จำนวนครั้ง) พร้อมสาเหตุ เช่น token ถูกปฏิเสธ / ใบรับรอง / ต่อ central ไม่ได้
+  - ต่อ central `<IP>:4318` ไม่ได้ (push) · windows_exporter ไม่ตอบ · ข้อมูลค้างในดิสก์ ≥ 50 MB · Fluent Bit / windows_exporter ใช้ RAM ≥ 200 MB · task inventory / logs ล้ม
 - pull: จาก central `docker exec central-puller wget -qO- http://<IP เครื่อง>:9182/metrics | head` ต้องได้ข้อมูล
 - central: `docker logs central-agent-gw --tail 50` · `docker exec central-puller wget -qO- http://agent-gw:8889/metrics | grep cm_web | head`

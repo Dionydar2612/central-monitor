@@ -1604,6 +1604,98 @@ class WindowsSessionRecycle(unittest.TestCase):
         self.assertIn('id="w_smb"', html)
 
 
+def _ps_code(src):
+    """ตัด string / here-string / comment ของ PowerShell ออก เหลือแต่โค้ด (ตรวจวงเล็บครบคู่)"""
+    out, i, n = [], 0, len(src)
+    while i < n:
+        c = src[i]
+        if src.startswith("@'", i) or src.startswith('@"', i):
+            j = src.find(src[i + 1] + "@", i + 2)
+            i = n if j < 0 else j + 2
+        elif src.startswith("<#", i):
+            j = src.find("#>", i + 2)
+            i = n if j < 0 else j + 2
+        elif c == "#":
+            j = src.find("\n", i)
+            i = n if j < 0 else j
+        elif c == "'":
+            j = i + 1
+            while j < n and not (src[j] == "'" and src[j + 1:j + 2] != "'"):
+                j += 2 if src[j] == "'" else 1
+            i = j + 1
+        elif c == '"':
+            j = i + 1
+            while j < n and src[j] != '"':
+                j += 2 if src[j] == "`" else 1
+            i = j + 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+class WindowsDiagLog(unittest.TestCase):
+    """log วินิจฉัยบนเครื่อง Windows: WinRM (module เขียน cm-monitor-YYYYMMDD.log) + cm-agent (task CentralMonitorDiag)"""
+    D = os.path.join(ROOT, "agent", "windows")
+
+    def _read(self, rel):
+        with open(os.path.join(self.D, rel), encoding="ascii", newline="") as f:     # ASCII ล้วน (PowerShell 5.1)
+            src = f.read()
+        self.assertNotIn("\n", src.replace("\r\n", ""), rel + " ต้องเป็น CRLF")
+        code = _ps_code(src)
+        for o, c in ("{}", "()", "[]"):
+            self.assertEqual(code.count(o), code.count(c), f"{rel}: {o}{c} ไม่ครบคู่")
+        return src
+
+    def test_module_wraps_every_exported_function(self):
+        mod = self._read("CentralMonitor.psm1")
+        exported = re.search(r"Export-ModuleMember -Function (.+)", mod).group(1).strip().split(", ")
+        self.assertEqual(len(exported), 8)
+        for fn in exported:
+            self.assertIn(f"function {fn}Core {{", mod)
+            self.assertIn(f"return (Invoke-CMTracked '{fn}' '{fn}Core' $PSBoundParameters)", mod)
+        # wrapper กับตัวจริงรับ parameter ชุดเดียวกัน
+        def params(name):
+            body = mod[mod.index(f"function {name} {{\r\n"):]
+            body = body[:body.index("\r\n}\r\n")]
+            if "param()" in body:
+                return []
+            block = body[body.index("param(\r\n"):body.index("\r\n    )")]
+            return re.findall(r"\]\s*\$(\w+)", block)
+        for fn in exported:
+            self.assertEqual(params(fn), params(fn + "Core"), fn)
+        self.assertEqual(params("Get-CMLogTail"), ["List", "Days", "Path", "Offset", "MaxBytes", "Encoding", "Fingerprint"])
+        for s in ("log-dir.txt", "cm-monitor-", "MaxMemoryPerShellMB", "Microsoft-Windows-WinRM/Operational", "wsmprovhost",
+                  "LogKeepDays = 14", "LogMaxBytes = 5MB", "-ErrorVariable errs", "throw"):
+            self.assertIn(s, mod)
+
+    def test_setup_remove_check(self):
+        setup = self._read("setup-cm-monitor.ps1")
+        self.assertIn("log-dir.txt", setup)
+        self.assertIn('(OI)(CI)M"', setup)                         # cm-monitor เขียนได้เฉพาะโฟลเดอร์ log
+        self.assertIn("$m.created['run_log_dir'] = $RunLogDir", setup)
+        self.assertIn("'CentralMonitor-setup'", setup)              # ติดตั้งจากหน้าเว็บ -> ProgramData\CentralMonitor\logs
+        remove = self._read("remove-cm-monitor.ps1")
+        self.assertIn("run_log_dir", remove)
+        check = self._read("check-cm-monitor.ps1")
+        for s in ("Start-Transcript", "Stop-Transcript", "Microsoft-Windows-WinRM/Operational", "log-dir.txt", "check-"):
+            self.assertIn(s, check)
+        import windows_install
+        self.assertTrue(windows_install.SETUP_DIR.endswith("\\CentralMonitor-setup"))
+
+    def test_cm_agent_diag(self):
+        diag = self._read(os.path.join("cm-agent", "cm-diag.ps1"))
+        for s in ("diag.json", "fluent-bit.log", "cm-agent-", "Service Control Manager", "Schedule.Service", "KeepDays = 14"):
+            self.assertIn(s, diag)
+        self.assertNotRegex(diag, r"(?i)Get-WmiObject|Get-CimInstance|Win32_")
+        inst = self._read(os.path.join("cm-agent", "install-cm-agent.ps1"))
+        self.assertIn("cm-diag.ps1", inst)
+        self.assertIn("CentralMonitorDiag", inst)
+        self.assertIn("CentralMonitorDiag", self._read(os.path.join("cm-agent", "uninstall-cm-agent.ps1")))
+        src = open(os.path.join(ROOT, "web_dashboard", "backend", "targets_service.py"), encoding="utf-8").read()
+        self.assertIn('"cm-diag.ps1")', src)                       # อยู่ในชุดติดตั้ง (zip / ติดตั้งจากหน้าเว็บ)
+
+
 class WindowsMemoryTotal(unittest.TestCase):
     def test_mem_total_fallback_from_inventory(self):
         """mem_total_mb = -1 (WMI ถูกปฏิเสธใน module เก่า) -> ใช้ ram_mb จาก inventory -> Memory Usage มีค่า"""

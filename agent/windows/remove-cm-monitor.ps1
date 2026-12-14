@@ -164,6 +164,14 @@ try {
         Try-Do 'firewall rule removed' { Remove-NetFirewallRule -Name $RuleName }
     }
 
+    # write permission on the diagnostic log folder (the log files themselves are kept)
+    if ($c.ContainsKey('run_log_dir') -and $c['run_log_dir']) {
+        $rl = [string]$c['run_log_dir']
+        foreach ($sid in @($extSid, $userSid)) {
+            if ($null -ne $sid -and [System.IO.Directory]::Exists($rl)) { Try-Do "write permission removed: $rl" { & icacls.exe $rl /remove:g "*$sid" | Out-Null } }
+        }
+    }
+
     if ($null -ne $extSid) {
         $dirs = @()
         if ($c.ContainsKey('acl_dirs') -and $null -ne $c['acl_dirs']) { $dirs = @($c['acl_dirs']) }

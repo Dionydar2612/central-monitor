@@ -6,7 +6,8 @@
 # (not an administrator) and may ONLY call the Get-CM* functions below.
 #
 # Rules this module follows (do not break them when editing):
-#   - never writes anything to disk, never starts a process, never changes settings
+#   - never starts a process, never changes settings; the ONLY write is its own diagnostic log
+#     (cm-monitor-YYYYMMDD.log, folder from log-dir.txt chosen by setup, 5 MB per day, kept 14 days)
 #   - no WMI/CIM except the hotfix list (a non-admin JEA session is often refused by WMI):
 #     RAM from .NET ComputerInfo (GlobalMemoryStatusEx), OS / hardware from the registry,
 #     processes / service process ids from CentralMonitor.Native.<version>.dll (compiled by setup; read-only
@@ -27,7 +28,7 @@
 # =====================================================================
 Set-StrictMode -Version 2.0
 
-$script:CMVersion   = '1.1.5'
+$script:CMVersion   = '1.1.6'
 $script:DataDir     = Join-Path $env:ProgramData 'CentralMonitor'
 $script:AllowFile   = Join-Path $script:DataDir 'allowed-paths.txt'
 $script:MaxText     = 2048          # max characters per event message
@@ -41,6 +42,14 @@ $script:ProcPrev    = $null         # previous process CPU sample (Get-CMProcess
 $script:Native      = $null         # $true / $false once CentralMonitor.Native.<version>.dll was tried
 $script:CpuPrev     = $null         # previous CpuTimes() sample (Get-CMMetrics)
 $script:FileInfo    = @{}           # exe path -> description / company (file version resource, cached per session)
+$script:LogDir      = $null         # diagnostic log folder ('' = no log) from log-dir.txt (written by setup, admins only)
+$script:LogStarted  = $false
+$script:LogSeen     = @{}           # message -> last time written (repeat suppression)
+$script:LogMaxBytes = 5MB           # per day
+$script:LogKeepDays = 14
+$script:SlowSeconds = 5             # a Get-CM* call slower than this is logged
+$script:RamWarnMB   = 100           # session memory logged above this (setup limits the shell to 150 MB)
+$script:RamWarnAt   = [datetime]::MinValue
 
 # ---------------------------------------------------------------- helpers (not visible to the caller)
 function Initialize-CMSession {
@@ -308,7 +317,7 @@ function Get-CMFingerprint([System.IO.FileStream]$Stream) {
 }
 
 # ---------------------------------------------------------------- visible functions
-function Get-CMVersion {
+function Get-CMVersionCore {
     [CmdletBinding()] param()
     Initialize-CMSession
     return (ConvertTo-CMJson ([ordered]@{
@@ -320,7 +329,7 @@ function Get-CMVersion {
     }))
 }
 
-function Get-CMMetrics {
+function Get-CMMetricsCore {
     [CmdletBinding()] param()
     Initialize-CMSession
     [void](Get-CMTotalRamMB)
@@ -401,7 +410,7 @@ function Get-CMMetrics {
     }))
 }
 
-function Get-CMServices {
+function Get-CMServicesCore {
     [CmdletBinding()]
     param(
         [ValidateCount(0, 200)]
@@ -453,7 +462,7 @@ function Get-CMServices {
     }))
 }
 
-function Get-CMEvents {
+function Get-CMEventsCore {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
@@ -511,7 +520,7 @@ function Get-CMEvents {
     }))
 }
 
-function Get-CMLogTail {
+function Get-CMLogTailCore {
     [CmdletBinding(DefaultParameterSetName = 'Tail')]
     param(
         [Parameter(ParameterSetName = 'List', Mandatory = $true)]
@@ -626,7 +635,7 @@ function Get-CMLogTail {
     }
 }
 
-function Get-CMProcesses {
+function Get-CMProcessesCore {
     # top processes by CPU (over -SampleSeconds) and by RAM. No WMI.
     # With the native helper (setup 1.1.4+): CPU time of EVERY process from NtQuerySystemInformation (no process
     # handle -> also services / other users' processes, like Task Manager). Without it: Get-Process (own processes only).
@@ -727,7 +736,7 @@ function Get-CMProcesses {
     return (ConvertTo-CMJson $res)
 }
 
-function Get-CMTasks {
+function Get-CMTasksCore {
     # Task Scheduler: every task this account may read (COM Schedule.Service, read-only; no WMI, nothing is changed).
     # Tasks whose security does not allow cm-monitor to read them are not listed (count in "denied").
     [CmdletBinding()]
@@ -807,7 +816,7 @@ function Get-CMTasks {
     }))
 }
 
-function Get-CMInventory {
+function Get-CMInventoryCore {
     [CmdletBinding()] param()
     Initialize-CMSession
     $inv = [ordered]@{ v = $script:CMVersion; host = $env:COMPUTERNAME; ts = (Get-CMUnixTime) }
@@ -875,6 +884,270 @@ function Get-CMInventory {
     $inv.tz = [System.TimeZoneInfo]::Local.Id
     $inv.self = (Get-CMSelf)
     return (ConvertTo-CMJson $inv)
+}
+
+# ---------------------------------------------------------------- diagnostic log (for the administrator of this machine)
+# One line per problem: time, level, process id, what failed and the likely cause. Nothing is logged when all is well
+# except one line per new WinRM session. Never throws: logging must not break a Get-CM* call.
+function Get-CMLogDir {
+    if ($null -ne $script:LogDir) { return $script:LogDir }
+    $script:LogDir = ''
+    try {
+        $f = Join-Path $script:DataDir 'log-dir.txt'
+        if ([System.IO.File]::Exists($f)) {
+            $d = ([System.IO.File]::ReadAllText($f)).Trim()
+            if ($d -and [System.IO.Directory]::Exists($d)) { $script:LogDir = $d }
+        }
+    } catch { }
+    return $script:LogDir
+}
+
+function Write-CMLog([string]$Level, [string]$Message) {
+    try {
+        $d = Get-CMLogDir
+        if (-not $d) { return }
+        $now = [datetime]::Now
+        $f = Join-Path $d ('cm-monitor-' + $now.ToString('yyyyMMdd') + '.log')
+        $fi = New-Object System.IO.FileInfo $f
+        if ($fi.Exists -and $fi.Length -gt $script:LogMaxBytes) { return }
+        $procId = [System.Diagnostics.Process]::GetCurrentProcess().Id
+        $msg = ($Message -replace '\s*\r?\n\s*', ' | ')
+        if ($Level -eq 'ERROR' -or $Level -eq 'WARN') {
+            # the same problem every round (every 30 s - 2 min): once per 30 minutes is enough
+            $key = $Level + ($msg -replace '[0-9.]+', '#')
+            $nowU = [datetime]::UtcNow
+            if ($script:LogSeen.ContainsKey($key) -and ($nowU - $script:LogSeen[$key]).TotalMinutes -lt 30) { return }
+            if ($script:LogSeen.Count -gt 500) { $script:LogSeen.Clear() }
+            $script:LogSeen[$key] = $nowU
+            $msg += ' (same message not repeated for 30 min)'
+        }
+        if ($msg.Length -gt 1500) { $msg = $msg.Substring(0, 1500) + ' ...' }
+        $line = $now.ToString('yyyy-MM-dd HH:mm:ss') + ' ' + $Level.PadRight(5) + ' [pid ' + $procId + '] ' + $msg + "`r`n"
+        [System.IO.File]::AppendAllText($f, $line, (New-Object System.Text.UTF8Encoding($true)))
+    } catch { }
+}
+
+function Get-CMHint([string]$Text) {
+    # likely cause in plain words (same wording as the alerts on central)
+    $t = ([string]$Text).ToLowerInvariant()
+    if ($t -match 'maxmemorypershellmb|803381a6|2150859174|memory quota|quota') {
+        return ' => CAUSE: the session used more memory than MaxMemoryPerShellMB, Windows closed the shell (central opens a new one)' }
+    if ($t -match 'maxshellsperuser|concurrent shells|2150859046') {
+        return ' => CAUSE: too many open shells for this user (MaxShellsPerUser) - old shells close after the idle timeout' }
+    if ($t -match 'wsmprovhost' -and $t -match 'fault|crash|stopped working|exception') {
+        return ' => CAUSE: the WinRM session process (wsmprovhost.exe) crashed' }
+    if ($t -match 'access is denied|unauthorized|logon failure|unknown user name or bad password|password has expired|account is disabled|locked out') {
+        return ' => CAUSE: login or permission problem (wrong / expired password, account disabled, or no right)' }
+    if ($t -match 'certificate|ssl|tls|schannel') {
+        return ' => CAUSE: certificate / TLS problem on the WinRM HTTPS listener' }
+    if ($t -match 'idle|80338029|2150858793|timed out|timeout') {
+        return ' => CAUSE: timeout (the machine was too busy, or no command within the idle timeout)' }
+    if ($t -match 'not recognized|cannot find|could not find|does not exist|path') {
+        return ' => CAUSE: file / path / command not found (check LogPaths in cm-monitor-config.txt)' }
+    return ''
+}
+
+function Format-CMError($Err) {
+    try {
+        $m = [string]$Err.Exception.Message
+        $where = ''
+        $ii = $Err.InvocationInfo
+        if ($null -ne $ii -and $ii.ScriptLineNumber -gt 0) {
+            $code = ([string]$ii.Line).Trim()
+            if ($code.Length -gt 160) { $code = $code.Substring(0, 160) + '...' }
+            $where = ' (CentralMonitor.psm1 line ' + $ii.ScriptLineNumber + ': ' + $code + ')'
+        }
+        return ($Err.Exception.GetType().Name + ': ' + $m + $where + (Get-CMHint $m))
+    } catch { return [string]$Err }
+}
+
+function Format-CMArgs($Params) {
+    $parts = @()
+    foreach ($k in @($Params.Keys)) {
+        $v = $Params[$k]
+        if ($v -is [System.Management.Automation.SwitchParameter]) { $parts += ('-' + $k); continue }
+        $sv = (@($v) -join ',')
+        if ($sv.Length -gt 120) { $sv = $sv.Substring(0, 120) + '...' }
+        $parts += ('-' + $k + ' ' + $sv)
+    }
+    if ($parts.Count -eq 0) { return '' }
+    return (' ' + ($parts -join ' '))
+}
+
+function Write-CMRecentEvents([datetime]$Since) {
+    # why the previous session ended: warnings / errors of WinRM + crashes of wsmprovhost.exe since the last log line
+    $found = 0
+    try {
+        $evs = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-WinRM/Operational'; Level = @(1, 2, 3); StartTime = $Since } -MaxEvents 30 -ErrorAction Stop)
+        [array]::Reverse($evs)
+        foreach ($e in $evs) {
+            $msg = [string]$e.Message
+            Write-CMLog 'EVENT' ('WinRM event ' + $e.Id + ' (' + $e.LevelDisplayName + ') at ' + $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss') + ': ' + $msg + (Get-CMHint $msg))
+            $found++
+        }
+    } catch {
+        if ($_.Exception.Message -notmatch 'No events were found') { Write-CMLog 'WARN' ('cannot read the WinRM event log: ' + $_.Exception.Message) }
+    }
+    try {
+        $evs = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = @('Application Error', 'Windows Error Reporting'); StartTime = $Since } -MaxEvents 50 -ErrorAction Stop)
+        [array]::Reverse($evs)
+        foreach ($e in $evs) {
+            $msg = [string]$e.Message
+            if ($msg -notmatch 'wsmprovhost') { continue }
+            Write-CMLog 'EVENT' ('Application event ' + $e.Id + ' at ' + $e.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss') + ': ' + $msg + (Get-CMHint ('wsmprovhost crash ' + $msg)))
+            $found++
+        }
+    } catch { }
+    return $found
+}
+
+function Start-CMLog {
+    # first Get-CM* call of a new WinRM session: one INFO line + what happened since the previous session
+    if ($script:LogStarted) { return }
+    $script:LogStarted = $true
+    $d = Get-CMLogDir
+    if (-not $d) { return }
+    $since = [datetime]::Now.AddHours(-24)
+    $prev = $null
+    try {
+        foreach ($x in @([System.IO.Directory]::GetFiles($d, 'cm-monitor-*.log'))) {
+            $t = [System.IO.File]::GetLastWriteTime($x)
+            if ($t -lt [datetime]::Now.AddDays(-$script:LogKeepDays)) { [System.IO.File]::Delete($x); continue }
+            if ($null -eq $prev -or $t -gt $prev) { $prev = $t }
+        }
+    } catch { }
+    if ($null -ne $prev -and $prev -gt $since) { $since = $prev }
+    Write-CMLog 'INFO' ('new WinRM session: module ' + $script:CMVersion + ', user ' + [Environment]::UserDomainName + '\' + [Environment]::UserName +
+                        ', PowerShell ' + $PSVersionTable.PSVersion + ' (events since ' + $since.ToString('yyyy-MM-dd HH:mm:ss') + ' follow, if any)')
+    [void](Write-CMRecentEvents $since)
+}
+
+function Test-CMSessionRam([string]$Name) {
+    try {
+        $script:Self.Refresh()
+        $mb = [Math]::Round($script:Self.WorkingSet64 / 1MB, 0)
+        if ($mb -lt $script:RamWarnMB -or ([datetime]::UtcNow - $script:RamWarnAt).TotalMinutes -lt 10) { return }
+        $script:RamWarnAt = [datetime]::UtcNow
+        $age = [Math]::Round(([datetime]::UtcNow - $script:StartedAt).TotalMinutes, 0)
+        Write-CMLog 'WARN' ('session memory ' + $mb + ' MB after ' + $Name + ', session age ' + $age +
+                            ' min (Windows closes the shell at MaxMemoryPerShellMB = 150 MB; central opens a new session at 100 MB / 60 min by default)')
+    } catch { }
+}
+
+function Invoke-CMTracked([string]$Name, [string]$Core, $Params) {
+    # runs <Name>Core exactly as before; only adds the diagnostic log (errors / slow calls / session memory)
+    Initialize-CMSession
+    Start-CMLog
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    $errs = $null
+    try {
+        $out = & $Core @Params -ErrorVariable errs
+    } catch {
+        Write-CMLog 'ERROR' ($Name + (Format-CMArgs $Params) + ' failed after ' + [Math]::Round($sw.Elapsed.TotalSeconds, 1) + ' s: ' + (Format-CMError $_))
+        throw
+    }
+    $sec = [Math]::Round($sw.Elapsed.TotalSeconds, 1)
+    foreach ($er in @($errs)) {
+        if ($null -ne $er) { Write-CMLog 'ERROR' ($Name + (Format-CMArgs $Params) + ': ' + (Format-CMError $er)) }
+    }
+    if ($sec -ge $script:SlowSeconds) { Write-CMLog 'WARN' ($Name + (Format-CMArgs $Params) + ' slow: ' + $sec + ' s (machine busy?)') }
+    Test-CMSessionRam $Name
+    return $out
+}
+
+# ---------------------------------------------------------------- functions visible to central (logged wrappers)
+function Get-CMVersion {
+    [CmdletBinding()] param()
+    return (Invoke-CMTracked 'Get-CMVersion' 'Get-CMVersionCore' $PSBoundParameters)
+}
+
+function Get-CMMetrics {
+    [CmdletBinding()] param()
+    return (Invoke-CMTracked 'Get-CMMetrics' 'Get-CMMetricsCore' $PSBoundParameters)
+}
+
+function Get-CMServices {
+    [CmdletBinding()]
+    param(
+        [ValidateCount(0, 200)]
+        [string[]]$Name,
+        [switch]$All,                     # every service (Settings: choose services to watch)
+        [switch]$Detail                   # + exe path / run-as account / description / process id (machine details page)
+    )
+    return (Invoke-CMTracked 'Get-CMServices' 'Get-CMServicesCore' $PSBoundParameters)
+}
+
+function Get-CMEvents {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidatePattern('^[A-Za-z0-9 ._/\-]{1,200}$')]
+        [string]$LogName,
+        [long]$AfterRecordId = -1,       # -1 = first call: return only the current newest record id (no history)
+        [ValidateRange(1, 500)]
+        [int]$MaxEvents = 200,
+        [ValidateRange(1, 5)]
+        [int]$MaxLevel = 3               # 1 Critical, 2 Error, 3 Warning, 4 Information
+    )
+    return (Invoke-CMTracked 'Get-CMEvents' 'Get-CMEventsCore' $PSBoundParameters)
+}
+
+function Get-CMLogTail {
+    [CmdletBinding(DefaultParameterSetName = 'Tail')]
+    param(
+        [Parameter(ParameterSetName = 'List', Mandatory = $true)]
+        [switch]$List,                   # list files matching allowed-paths.txt changed in the last -Days days
+
+        [Parameter(ParameterSetName = 'List')]
+        [ValidateRange(1, 30)]
+        [int]$Days = 2,
+
+        [Parameter(ParameterSetName = 'Tail', Mandatory = $true)]
+        [ValidateLength(4, 400)]
+        [string]$Path,
+
+        [Parameter(ParameterSetName = 'Tail')]
+        [long]$Offset = -1,              # -1 = first call: start at the end of the file (no history)
+
+        [Parameter(ParameterSetName = 'Tail')]
+        [ValidateRange(1024, 1048576)]
+        [int]$MaxBytes = 262144,
+
+        [Parameter(ParameterSetName = 'Tail')]
+        [ValidateSet('utf8', 'unicode', 'default')]
+        [string]$Encoding = 'utf8',
+
+        [Parameter(ParameterSetName = 'Tail')]
+        [string]$Fingerprint = ''        # fingerprint from the previous call (rotation check)
+    )
+    return (Invoke-CMTracked 'Get-CMLogTail' 'Get-CMLogTailCore' $PSBoundParameters)
+}
+
+function Get-CMInventory {
+    [CmdletBinding()] param()
+    return (Invoke-CMTracked 'Get-CMInventory' 'Get-CMInventoryCore' $PSBoundParameters)
+}
+
+function Get-CMProcesses {
+    [CmdletBinding()]
+    param(
+        [ValidateRange(1, 50)]
+        [int]$Top = 10,
+        [ValidateRange(1, 5)]
+        [int]$SampleSeconds = 1,
+        [switch]$All
+    )
+    return (Invoke-CMTracked 'Get-CMProcesses' 'Get-CMProcessesCore' $PSBoundParameters)
+}
+
+function Get-CMTasks {
+    [CmdletBinding()]
+    param(
+        [switch]$IncludeMicrosoft,          # also \Microsoft\... (built-in Windows tasks, ~200)
+        [ValidateRange(1, 3000)]
+        [int]$Max = 1500
+    )
+    return (Invoke-CMTracked 'Get-CMTasks' 'Get-CMTasksCore' $PSBoundParameters)
 }
 
 Export-ModuleMember -Function Get-CMVersion, Get-CMMetrics, Get-CMServices, Get-CMEvents, Get-CMLogTail, Get-CMInventory, Get-CMProcesses, Get-CMTasks
