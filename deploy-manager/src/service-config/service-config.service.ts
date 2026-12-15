@@ -1,5 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
+import { assertOwner, ownerLabel } from '../common/config-owner';
+import { FileChangeError, writeWithBackup } from '../common/file-change';
 import { PrismaService } from '../prisma/prisma.service';
 import { SshKeyService } from '../ssh-key/ssh-key.service';
 import { SshExecService } from '../terminal/ssh-exec.service';
@@ -32,26 +34,64 @@ export class ServiceConfigService {
     });
   }
 
-  async addFile(targetId: number, serviceName: string, label: string, filePath: string) {
-    const config = await this.prisma.serviceConfig.upsert({
-      where: { targetId_serviceName: { targetId, serviceName } },
-      update: {},
-      create: { targetId, serviceName },
-    });
-
-    return this.prisma.serviceConfigFile.upsert({
-      where: { serviceConfigId_label: { serviceConfigId: config.id, label } },
-      update: { filePath },
-      create: { serviceConfigId: config.id, label, filePath },
-    });
+  // ชื่อที่แสดงใน audit: config: service "web-api"/app.env · config: web/env (compose service)
+  private async head(serviceName: string, label: string) {
+    return `config: ${await ownerLabel(this.prisma, serviceName)}/${label}`;
   }
 
-  async removeFile(targetId: number, serviceName: string, label: string) {
-    const config = await this.getConfigOrThrow(targetId, serviceName);
-    await this.prisma.serviceConfigFile
-      .delete({ where: { serviceConfigId_label: { serviceConfigId: config.id, label } } })
-      .catch(() => undefined);
-    return { deleted: true };
+  // userId = ผู้ทำรายการ (audit config.file.add) · ไม่ส่ง = นำเข้าอัตโนมัติจาก compose (บันทึกรวมครั้งเดียว)
+  async addFile(targetId: number, serviceName: string, label: string, filePath: string, userId?: number) {
+    await assertOwner(this.prisma, targetId, serviceName);
+    const path = filePath.trim();
+    if (!path.startsWith('/') || /[\r\n\0]/.test(path)) throw new BadRequestException('path ของไฟล์ต้องเป็น absolute path บรรทัดเดียว');
+    const save = async () => {
+      const config = await this.prisma.serviceConfig.upsert({
+        where: { targetId_serviceName: { targetId, serviceName } },
+        update: {},
+        create: { targetId, serviceName },
+      });
+      return this.prisma.serviceConfigFile.upsert({
+        where: { serviceConfigId_label: { serviceConfigId: config.id, label } },
+        update: { filePath: path },
+        create: { serviceConfigId: config.id, label, filePath: path },
+      });
+    };
+    if (!userId) return save();
+    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
+    const old = (await this.get(targetId, serviceName))?.files.find((f) => f.label === label);
+    return this.auditService.wrap(
+      {
+        userId,
+        operationType: 'config.file.add',
+        targetId,
+        targetName: target?.name,
+        detail: `${await this.head(serviceName, label)}\npath: ${old ? `${old.filePath} -> ${path}` : path}`,
+      },
+      save,
+    );
+  }
+
+  async removeFile(targetId: number, serviceName: string, label: string, userId?: number) {
+    const config = await this.getConfigWithFiles(targetId, serviceName);
+    const file = config.files.find((f) => f.label === label);
+    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
+    const del = async () => {
+      await this.prisma.serviceConfigFile
+        .delete({ where: { serviceConfigId_label: { serviceConfigId: config.id, label } } })
+        .catch(() => undefined);
+      return { deleted: true };
+    };
+    if (!userId || !file) return del();
+    return this.auditService.wrap(
+      {
+        userId,
+        operationType: 'config.file.remove',
+        targetId,
+        targetName: target?.name,
+        detail: `${await this.head(serviceName, label)}\npath: ${file.filePath} (เอาออกจากรายการ ไฟล์บนเครื่องไม่ถูกแตะ)`,
+      },
+      del,
+    );
   }
 
   async readFileContent(userId: number, targetId: number, serviceName: string, label: string) {
@@ -90,10 +130,10 @@ export class ServiceConfigService {
         operationType: 'config.write',
         targetId,
         targetName: target?.name,
-        detail: `${serviceName}/${label}`,
+        detail: await this.head(serviceName, label),
         cmTicket,
       },
-      () => this.writeFileContentRaw(userId, targetId, serviceName, label, content),
+      (ctx) => this.writeFileContentRaw(userId, targetId, serviceName, label, content, ctx),
     );
   }
 
@@ -106,42 +146,36 @@ export class ServiceConfigService {
     serviceName: string,
     label: string,
     content: string,
+    ctx: { setDetail: (d: string) => void },
+    restoredFrom?: string,
   ) {
     const config = await this.getConfigWithFiles(targetId, serviceName);
     const file = this.findFileOrThrow(config, label);
     const conn = await this.connectionParams(userId, targetId);
-
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const backupPath = `${file.filePath}.bak.${timestamp}`;
-
-    await this.sshExecService.exec({
-      host: conn.host,
-      port: conn.port,
-      username: conn.username,
-      privateKey: conn.privateKey,
-      command: `${conn.sudoPrefix}sh -c "cp -p ${shQuote(file.filePath)} ${shQuote(backupPath)} 2>/dev/null || true"`,
-      sudoPassword: conn.sudoPassword,
-    });
-
-    const base64Content = Buffer.from(content, 'utf-8').toString('base64');
-    const result = await this.sshExecService.exec({
-      host: conn.host,
-      port: conn.port,
-      username: conn.username,
-      privateKey: conn.privateKey,
-      command: `${conn.sudoPrefix}sh -c "echo ${shQuote(base64Content)} | base64 -d | tee ${shQuote(
-        file.filePath,
-      )} > /dev/null"`,
-      sudoPassword: conn.sudoPassword,
-    });
-
-    if (result.code !== 0) {
-      throw new BadRequestException(
-        `Failed to save "${label}": ${result.stderr.trim() || 'unknown error'}`,
-      );
+    const run = (command: string) =>
+      this.sshExecService.exec({
+        host: conn.host,
+        port: conn.port,
+        username: conn.username,
+        privateKey: conn.privateKey,
+        command,
+        sudoPassword: conn.sudoPassword,
+      });
+    try {
+      const r = await writeWithBackup({
+        run,
+        sudoPrefix: conn.sudoPrefix,
+        path: file.filePath,
+        content,
+        head: await this.head(serviceName, label),
+        restoredFrom,
+      });
+      ctx.setDetail(r.lines.join('\n'));
+      return { label, backupPath: r.backupPath, saved: true };
+    } catch (e) {
+      if (e instanceof FileChangeError) ctx.setDetail(e.auditLines.join('\n'));
+      throw e;
     }
-
-    return { label, backupPath, saved: true };
   }
 
   async listBackups(userId: number, targetId: number, serviceName: string, label: string) {
@@ -192,10 +226,10 @@ export class ServiceConfigService {
         operationType: 'config.restore',
         targetId,
         targetName: target?.name,
-        detail: `${serviceName}/${label} <- ${backupPath}`,
+        detail: `${await this.head(serviceName, label)}\nrestored from: ${backupPath}`,
         cmTicket,
       },
-      async () => {
+      async (ctx) => {
         const conn = await this.connectionParams(userId, targetId);
         const readResult = await this.sshExecService.exec({
           host: conn.host,
@@ -215,7 +249,7 @@ export class ServiceConfigService {
         // this also creates a fresh backup of the current (pre-rollback)
         // content first — deliberately calling the *raw* write, not the
         // audited public one, so this shows as a single "config.restore" entry.
-        return this.writeFileContentRaw(userId, targetId, serviceName, label, readResult.stdout);
+        return this.writeFileContentRaw(userId, targetId, serviceName, label, readResult.stdout, ctx, backupPath);
       },
     );
   }
@@ -263,27 +297,35 @@ export class ServiceConfigService {
     const config = await this.getConfigWithFiles(targetId, serviceName);
     const file = this.findFileOrThrow(config, label);
 
-    if (!backupPath.startsWith(`${file.filePath}.bak.`)) {
+    if (!backupPath.startsWith(`${file.filePath}.bak.`) || /[\r\n]|\/\.\.\//.test(backupPath)) {
       throw new BadRequestException('Invalid backup path for this file');
     }
 
     const conn = await this.connectionParams(userId, targetId);
-    const result = await this.sshExecService.exec({
-      host: conn.host,
-      port: conn.port,
-      username: conn.username,
-      privateKey: conn.privateKey,
-      command: `${conn.sudoPrefix}rm -f ${shQuote(backupPath)}`,
-      sudoPassword: conn.sudoPassword,
-    });
-
-    if (result.code !== 0) {
-      throw new BadRequestException(
-        `Failed to delete backup: ${result.stderr.trim() || 'unknown error'}`,
-      );
-    }
-
-    return { deleted: true };
+    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
+    return this.auditService.wrap(
+      {
+        userId,
+        operationType: 'config.backup.delete',
+        targetId,
+        targetName: target?.name,
+        detail: `${await this.head(serviceName, label)}\nfile: ${file.filePath}\nbackup deleted: ${backupPath}`,
+      },
+      async () => {
+        const result = await this.sshExecService.exec({
+          host: conn.host,
+          port: conn.port,
+          username: conn.username,
+          privateKey: conn.privateKey,
+          command: `${conn.sudoPrefix}rm -f ${shQuote(backupPath)}`,
+          sudoPassword: conn.sudoPassword,
+        });
+        if (result.code !== 0) {
+          throw new BadRequestException(`Failed to delete backup: ${result.stderr.trim() || 'unknown error'}`);
+        }
+        return { deleted: true };
+      },
+    );
   }
 
   private async getConfigOrThrow(targetId: number, serviceName: string) {
@@ -377,6 +419,16 @@ export class ServiceConfigService {
       }
     }
     if (!services) throw new BadRequestException('ไม่พบ service ใน compose');
+    if (added) {
+      const row = await this.auditService.start({
+        userId: jwtUser.sub,
+        operationType: 'config.file.add',
+        targetId,
+        targetName: target.name,
+        detail: `นำเข้าจาก compose ${compose}: ${added} ไฟล์ / ${services} service`,
+      });
+      await this.auditService.finish(row.id, 'success');
+    }
     return { services, added, compose };
   }
 

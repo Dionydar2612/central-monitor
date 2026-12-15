@@ -22,8 +22,9 @@ export class LogViewerController {
 
   @Page('log-folders')
   @Post(':targetId')
-  upsert(@Param('targetId') targetId: string, @Body() dto: UpsertLogFolderDto) {
+  upsert(@CurrentUser() user: any, @Param('targetId') targetId: string, @Body() dto: UpsertLogFolderDto) {
     return this.logViewerService.upsertFolder(
+      user.sub,
       Number(targetId),
       dto.label,
       dto.folderPath,
@@ -33,8 +34,8 @@ export class LogViewerController {
 
   @Page('log-folders')
   @Delete(':targetId/:label')
-  remove(@Param('targetId') targetId: string, @Param('label') label: string) {
-    return this.logViewerService.removeFolder(Number(targetId), label);
+  remove(@CurrentUser() user: any, @Param('targetId') targetId: string, @Param('label') label: string) {
+    return this.logViewerService.removeFolder(user.sub, Number(targetId), label);
   }
 
   @Get(':targetId/:label/files')

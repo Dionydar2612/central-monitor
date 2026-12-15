@@ -4,6 +4,7 @@ import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { AppModule } from './app.module';
+import { AllExceptionsFilter } from './common/all-exceptions.filter';
 
 // หน้าเว็บที่ build แล้ว (Dockerfile คัดลอกไว้ที่ /app/public) -> เสิร์ฟจาก container เดียวกับ API
 const WEB_ROOT = process.env.WEB_ROOT ?? '/app/public';
@@ -11,6 +12,7 @@ const WEB_ROOT = process.env.WEB_ROOT ?? '/app/public';
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.useGlobalPipes(new ValidationPipe({ whitelist: true, transform: true }));
+  app.useGlobalFilters(new AllExceptionsFilter());
   app.enableCors({
     origin: process.env.FRONTEND_ORIGIN ?? 'http://localhost:5173',
     credentials: true,

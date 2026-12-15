@@ -46,19 +46,19 @@ export class TargetController {
 
   @Roles('ADMIN')
   @Post()
-  create(@Body() dto: CreateTargetDto) {
-    return this.targetService.create(dto);
+  create(@CurrentUser() user: any, @Body() dto: CreateTargetDto) {
+    return this.targetService.create(user.sub, dto);
   }
 
   @Roles('ADMIN')
   @Patch(':id')
-  update(@Param('id') id: string, @Body() dto: UpdateTargetDto) {
-    return this.targetService.update(Number(id), dto);
+  update(@CurrentUser() user: any, @Param('id') id: string, @Body() dto: UpdateTargetDto) {
+    return this.targetService.update(user.sub, Number(id), dto);
   }
 
   @Roles('ADMIN')
   @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.targetService.remove(Number(id));
+  remove(@CurrentUser() user: any, @Param('id') id: string) {
+    return this.targetService.remove(user.sub, Number(id));
   }
 }

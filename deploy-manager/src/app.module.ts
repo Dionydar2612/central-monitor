@@ -20,6 +20,8 @@ import { RolesGuard } from './auth/guards/roles.guard';
 import { PageGuard } from './auth/guards/page.guard';
 import { MachineGuard } from './auth/guards/machine.guard';
 import { SystemBackupModule } from './system-backup/system-backup.module';
+import { ServiceControlModule } from './service-control/service-control.module';
+import { ScriptRunnerModule } from './script-runner/script-runner.module';
 
 @Module({
   imports: [
@@ -36,7 +38,10 @@ import { SystemBackupModule } from './system-backup/system-backup.module';
     ComposeEditorModule,
     LogViewerModule,
     AuditModule,
-    SystemBackupModule,],
+    SystemBackupModule,
+    ServiceControlModule,
+    ScriptRunnerModule,
+  ],
   controllers: [AppController],
   providers: [
     AppService,

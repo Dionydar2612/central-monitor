@@ -67,6 +67,8 @@ DEPLOY_PAGES = (
     ("build", "Build Image", False),
     ("terminal", "Terminal View", False),
     ("containers", "Container Status", False),
+    ("services", "Services", False),
+    ("scripts", "Scripts", False),
     ("images", "Docker Images", False),
     ("error-logs", "Error Logs", False),
     ("hosts", "Hosts", False),

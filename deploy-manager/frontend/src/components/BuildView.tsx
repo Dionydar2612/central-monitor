@@ -7,7 +7,7 @@ import {
   upsertBuildProfile,
   type BuildProfile,
 } from '../api/buildProfiles';
-import { getJob, listJobsForTarget, startBuild, type BuildJob } from '../api/builds';
+import { getJob, importLimits, listJobsForTarget, startBuild, startImport, type BuildJob } from '../api/builds';
 interface Target {
   id: number;
   name: string;
@@ -16,8 +16,8 @@ interface Target {
 interface Props {
   isAdmin: boolean;
 }
-function statusLabel(status: BuildJob['status']): string {
-  if (status === 'running') return 'กำลัง build...';
+function statusLabel(status: BuildJob['status'], kind?: string): string {
+  if (status === 'running') return kind === 'import' ? 'กำลัง import...' : 'กำลัง build...';
   if (status === 'success') return 'สำเร็จ';
   return 'ล้มเหลว';
 }
@@ -28,6 +28,11 @@ function BuildView({ isAdmin }: Props) {
   const [profileId, setProfileId] = useState<number | null>(null);
   const [newProfileLabel, setNewProfileLabel] = useState('');
   const [newProfilePath, setNewProfilePath] = useState('');
+  // ประเภท profile: build (รัน build script) / import (docker load ไฟล์ image สำเร็จรูป)
+  const [newProfileKind, setNewProfileKind] = useState<'build' | 'import'>('build');
+  const [newImageName, setNewImageName] = useState('');
+  const [progress, setProgress] = useState<number | null>(null);
+  const [maxMb, setMaxMb] = useState<number | null>(null);
   const [tag, setTag] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [cmTicket, setCmTicket] = useState('');
@@ -41,6 +46,9 @@ function BuildView({ isAdmin }: Props) {
       setTargets(data);
       if (data.length > 0) setTargetId(pickTarget(data));
     });
+    importLimits()
+      .then((r) => setMaxMb(r.maxMb))
+      .catch(() => undefined);
     return () => {
       if (pollRef.current) window.clearInterval(pollRef.current);
     };
@@ -77,12 +85,18 @@ function BuildView({ isAdmin }: Props) {
     }
   }
   async function handleAddProfile() {
-    if (targetId === null || !newProfileLabel.trim() || !newProfilePath.trim()) return;
+    const value = newProfileKind === 'build' ? newProfilePath.trim() : newImageName.trim();
+    if (targetId === null || !newProfileLabel.trim() || !value) return;
     setError('');
     try {
-      await upsertBuildProfile(targetId, newProfileLabel.trim(), newProfilePath.trim());
+      await upsertBuildProfile(
+        targetId,
+        newProfileLabel.trim(),
+        newProfileKind === 'build' ? { kind: 'build', scriptPath: value } : { kind: 'import', imageName: value },
+      );
       setNewProfileLabel('');
       setNewProfilePath('');
+      setNewImageName('');
       await loadProfiles();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -118,14 +132,24 @@ function BuildView({ isAdmin }: Props) {
       }
     }, 3000);
   }
+  const profile = profiles.find((p) => p.id === profileId) ?? null;
+  const isImport = profile?.kind === 'import';
   async function handleSubmit() {
     if (targetId === null || profileId === null || !tag.trim() || !file || !cmTicket.trim()) return;
-    if (!window.confirm(`ยืนยัน build image ด้วย tag "${tag}" บนเครื่องนี้? (CM ticket: ${cmTicket.trim()})`))
+    if (isImport) {
+      if (maxMb && file.size > maxMb * 1048576) {
+        setError(`ไฟล์ใหญ่เกิน ${maxMb} MB (IMAGE_IMPORT_MAX_MB)`);
+        return;
+      }
+      if (!window.confirm(`ยืนยัน import image เป็น "${profile?.imageName}:${tag.trim()}" บนเครื่องนี้? (CM ticket: ${cmTicket.trim()})`)) return;
+    } else if (!window.confirm(`ยืนยัน build image ด้วย tag "${tag}" บนเครื่องนี้? (CM ticket: ${cmTicket.trim()})`))
       return;
     setSubmitting(true);
     setError('');
     try {
-      const job = await startBuild(targetId, profileId, tag.trim(), file, cmTicket.trim());
+      const job = isImport
+        ? await startImport(targetId, profileId, tag.trim(), file, cmTicket.trim(), setProgress)
+        : await startBuild(targetId, profileId, tag.trim(), file, cmTicket.trim());
       setCurrentJob(job);
       pollJob(job.id);
       setCmTicket('');
@@ -133,11 +157,12 @@ function BuildView({ isAdmin }: Props) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSubmitting(false);
+      setProgress(null);
     }
   }
   return (
     <div className="card dm-view">
-      <h2>Build Docker Image</h2>
+      <h2>Build / Import Docker Image</h2>
       <div style={{ marginBottom: 16 }}>
         <select value={targetId ?? ''} onChange={(e) => setTargetId(rememberTarget(Number(e.target.value)))}>
           {targets.map((t) => (
@@ -155,7 +180,12 @@ function BuildView({ isAdmin }: Props) {
               {profiles.map((p) => (
                 <tr key={p.id}>
                   <td style={{ padding: 4, fontFamily: 'monospace' }}>{p.label}</td>
-                  <td style={{ padding: 4, fontFamily: 'monospace', fontSize: 12 }}>{p.scriptPath}</td>
+                  <td style={{ padding: 4 }}>
+                    <span className="dm-badge">{p.kind === 'import' ? 'Import image' : 'Build'}</span>
+                  </td>
+                  <td style={{ padding: 4, fontFamily: 'monospace', fontSize: 12 }}>
+                    {p.kind === 'import' ? `${p.imageName}:<tag>` : p.scriptPath}
+                  </td>
                   <td style={{ padding: 4 }}>
                     <button onClick={() => handleRemoveProfile(p.label)}>ลบ</button>
                   </td>
@@ -169,12 +199,25 @@ function BuildView({ isAdmin }: Props) {
               value={newProfileLabel}
               onChange={(e) => setNewProfileLabel(e.target.value)}
             />
-            <input
-              placeholder="Script path เต็ม เช่น /opt/app/build_web_images.sh"
-              style={{ minWidth: 280 }}
-              value={newProfilePath}
-              onChange={(e) => setNewProfilePath(e.target.value)}
-            />
+            <select value={newProfileKind} onChange={(e) => setNewProfileKind(e.target.value as 'build' | 'import')}>
+              <option value="build">Build (รัน build script)</option>
+              <option value="import">Import image สำเร็จรูป</option>
+            </select>
+            {newProfileKind === 'build' ? (
+              <input
+                placeholder="Script path เต็ม เช่น /opt/app/build_web_images.sh"
+                style={{ minWidth: 280 }}
+                value={newProfilePath}
+                onChange={(e) => setNewProfilePath(e.target.value)}
+              />
+            ) : (
+              <input
+                placeholder="ชื่อ image ปลายทาง (ไม่ใส่ tag) เช่น tqinsight_web_be"
+                style={{ minWidth: 280, fontFamily: 'monospace' }}
+                value={newImageName}
+                onChange={(e) => setNewImageName(e.target.value)}
+              />
+            )}
             <button onClick={handleAddProfile}>+ เพิ่ม profile</button>
           </div>
         </div>
@@ -184,14 +227,15 @@ function BuildView({ isAdmin }: Props) {
           {profiles.length === 0 && <option value="">(ยังไม่มี build profile)</option>}
           {profiles.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.label}
+              {p.label} {p.kind === 'import' ? '(Import image)' : '(Build)'}
             </option>
           ))}
         </select>
         <input placeholder="tag เช่น v1.2.3" value={tag} onChange={(e) => setTag(e.target.value)} />
         <input
           type="file"
-          accept=".zip,.tar.gz,.tgz"
+          accept={isImport ? '.tar,.tar.gz,.tgz' : '.zip,.tar.gz,.tgz'}
+          title={isImport ? `ไฟล์จาก docker save ที่มี image เดียว (สูงสุด ${maxMb ?? '-'} MB)` : 'source code'}
           onChange={(e) => setFile(e.target.files?.[0] ?? null)}
         />
         <input
@@ -203,14 +247,28 @@ function BuildView({ isAdmin }: Props) {
           onClick={handleSubmit}
           disabled={submitting || !tag.trim() || !file || profileId === null || !cmTicket.trim()}
         >
-          {submitting ? 'กำลังอัปโหลด...' : 'เริ่ม Build'}
+          {submitting ? 'กำลังอัปโหลด...' : isImport ? 'เริ่ม Import' : 'เริ่ม Build'}
         </button>
+        {progress !== null && (
+          <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <span className="dm-progress">
+              <i style={{ width: `${progress}%` }} />
+            </span>
+            <small>{progress}%</small>
+          </span>
+        )}
       </div>
+      {isImport && profile && (
+        <div className="dm-note" style={{ marginBottom: 12 }}>
+          → <span className="dm-mono">{profile.imageName}:{tag.trim() || '<tag>'}</span>
+        </div>
+      )}
       {error && <div style={{ color: '#e5484d', marginBottom: 12 }}>{error}</div>}
       {currentJob && (
         <div style={{ border: '1px solid var(--line)', borderRadius: 6, padding: 16, marginBottom: 16 }}>
           <strong>
-            Job #{currentJob.id} — tag {currentJob.tag} — {statusLabel(currentJob.status)}
+            Job #{currentJob.id} — {currentJob.kind === 'import' ? 'Import' : 'Build'} tag {currentJob.tag} —{' '}
+            {statusLabel(currentJob.status, currentJob.kind)}
           </strong>
           <pre
             style={{
@@ -228,11 +286,12 @@ function BuildView({ isAdmin }: Props) {
           </pre>
         </div>
       )}
-      <h3>ประวัติ Build ล่าสุด</h3>
+      <h3>ประวัติ Build / Import ล่าสุด</h3>
       <table style={{ width: '100%', borderCollapse: 'collapse' }}>
         <thead>
           <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
             <th style={{ padding: 6 }}>Profile</th>
+            <th style={{ padding: 6 }}>ประเภท</th>
             <th style={{ padding: 6 }}>Tag</th>
             <th style={{ padding: 6 }}>Source</th>
             <th style={{ padding: 6 }}>สถานะ</th>
@@ -244,9 +303,10 @@ function BuildView({ isAdmin }: Props) {
           {history.map((job) => (
             <tr key={job.id} style={{ borderBottom: '1px solid var(--line)' }}>
               <td style={{ padding: 6 }}>{job.buildProfile?.label ?? '-'}</td>
+              <td style={{ padding: 6 }}>{job.kind === 'import' ? 'Import' : 'Build'}</td>
               <td style={{ padding: 6, fontFamily: 'monospace' }}>{job.tag}</td>
               <td style={{ padding: 6 }}>{job.sourceName}</td>
-              <td style={{ padding: 6 }}>{statusLabel(job.status)}</td>
+              <td style={{ padding: 6 }}>{statusLabel(job.status, job.kind)}</td>
               <td style={{ padding: 6 }}>{new Date(job.startedAt).toLocaleString()}</td>
               <td style={{ padding: 6 }}>
                 <button onClick={() => setCurrentJob(job)}>ดู log</button>
@@ -255,8 +315,8 @@ function BuildView({ isAdmin }: Props) {
           ))}
           {history.length === 0 && (
             <tr>
-              <td colSpan={6} style={{ padding: 6, color: 'var(--mut)' }}>
-                ยังไม่มีประวัติ build
+              <td colSpan={7} style={{ padding: 6, color: 'var(--mut)' }}>
+                ยังไม่มีประวัติ build / import
               </td>
             </tr>
           )}

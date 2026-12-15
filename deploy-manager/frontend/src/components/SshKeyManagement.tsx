@@ -2,8 +2,25 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { fetchTargets, pickTarget, rememberTarget } from '../api/targets';
 import type { Target } from '../api/targets';
-import { deleteOwnKeyForTarget, getCentralKeyInfo, listOwnKeys, submitOwnKeyForTarget } from '../api/sshKeys';
-import type { OwnSshKeySummary, SudoMode } from '../api/sshKeys';
+import {
+  deleteOwnKeyForTarget,
+  getCentralKeyInfo,
+  listOwnKeys,
+  submitOwnKeyForTarget,
+  testConnection,
+  updateKeySettings,
+} from '../api/sshKeys';
+import type { ConnectionTest, OwnSshKeySummary, SudoMode } from '../api/sshKeys';
+
+// ช่องรหัส sudo / passphrase: ไม่ให้ browser / password manager จำเป็น "รหัสของเว็บนี้" แล้วเติมให้เครื่องอื่นเอง
+const NO_SAVE = {
+  autoComplete: 'new-password',
+  'data-lpignore': 'true',
+  'data-1p-ignore': 'true',
+  'data-bwignore': 'true',
+  'data-form-type': 'other',
+} as const;
+const fmt = (t?: string) => (t ? new Date(t).toLocaleString('th-TH') : '-');
 
 export default function SshKeyManagement() {
   const [targets, setTargets] = useState<Target[]>([]);
@@ -19,6 +36,14 @@ export default function SshKeyManagement() {
   const [submitting, setSubmitting] = useState(false);
   const [centralKey, setCentralKey] = useState<{ enabled: boolean; fingerprint?: string }>({ enabled: false });
   const [keyUser, setKeyUser] = useState('');
+  // ฟอร์ม "SSH user และ sudo ของเครื่องนี้" (ไม่ต้องวาง key ใหม่)
+  const [sUser, setSUser] = useState('');
+  const [sMode, setSMode] = useState<SudoMode>('none');
+  const [sPw, setSPw] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [test, setTest] = useState<ConnectionTest | null>(null);
 
   function load() {
     setLoading(true);
@@ -46,12 +71,63 @@ export default function SshKeyManagement() {
     setSudoPassword('');
     setPrivateKey('');
     setPassphrase('');
+    setSUser(keyForSelected?.remoteUser ?? '');
+    setSMode(keyForSelected ? keyForSelected.sudoMode : 'none');
+    setSPw('');
+    setTest(null);
+    setMsg(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedTargetId]);
+
+  const selected = targets.find((t) => t.id === selectedTargetId);
+  // ยืนยันก่อนเปลี่ยนรหัส sudo: บอกชื่อเครื่อง + user@host ว่าเปลี่ยนเฉพาะเครื่องนี้
+  function confirmSudoPassword(user: string) {
+    return window.confirm(
+      `เปลี่ยนรหัส sudo เฉพาะเครื่อง "${selected?.name}" (${user}@${selected?.host})\nเครื่องอื่นไม่ถูกเปลี่ยน · ยืนยัน?`,
+    );
+  }
+
+  async function handleSettings(e: FormEvent) {
+    e.preventDefault();
+    if (selectedTargetId == null) return;
+    if (sMode === 'password' && sPw && !confirmSudoPassword(sUser.trim())) return;
+    setError(null);
+    setMsg(null);
+    setSavingSettings(true);
+    try {
+      await updateKeySettings(selectedTargetId, {
+        remoteUser: sUser.trim(),
+        sudoMode: sMode,
+        sudoPassword: sMode === 'password' ? sPw || undefined : undefined,
+      });
+      setSPw('');
+      setMsg('บันทึกแล้ว - กด "ทดสอบการเชื่อมต่อ" เพื่อตรวจ');
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'บันทึกไม่สำเร็จ');
+    } finally {
+      setSavingSettings(false);
+    }
+  }
+
+  async function handleTest() {
+    if (selectedTargetId == null) return;
+    setTesting(true);
+    setTest(null);
+    setError(null);
+    try {
+      setTest(await testConnection(selectedTargetId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'ทดสอบไม่สำเร็จ');
+    } finally {
+      setTesting(false);
+    }
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (selectedTargetId == null) return;
+    if (sudoMode === 'password' && sudoPassword && !confirmSudoPassword(keyUser.trim())) return;
     setError(null);
     setSubmitting(true);
     try {
@@ -108,6 +184,7 @@ export default function SshKeyManagement() {
               <th style={{ padding: 8 }}>Key Status</th>
               <th style={{ padding: 8 }}>Login เป็น</th>
               <th style={{ padding: 8 }}>Sudo</th>
+              <th style={{ padding: 8 }}>แก้ไขล่าสุด</th>
             </tr>
           </thead>
           <tbody>
@@ -141,6 +218,7 @@ export default function SshKeyManagement() {
                     {t.myAccess?.loginAs ?? t.sshUsername}
                   </td>
                   <td style={{ padding: 8 }}>{key ? key.sudoMode : '-'}</td>
+                  <td style={{ padding: 8, color: 'var(--mut)', fontSize: 13 }}>{fmt(key?.updatedAt)}</td>
                 </tr>
               );
             })}
@@ -173,6 +251,70 @@ export default function SshKeyManagement() {
             );
           })()}
 
+          <div className="dm-bar">
+            <button type="button" onClick={handleTest} disabled={testing}>
+              {testing ? 'กำลังทดสอบ...' : 'ทดสอบการเชื่อมต่อ (SSH + sudo)'}
+            </button>
+            {test && (
+              <span className={test.ok ? 'dm-ok' : 'dm-err'} style={{ margin: 0 }}>
+                {test.ok ? 'ใช้งานได้' : 'มีปัญหา'} · {test.where}
+              </span>
+            )}
+          </div>
+          {test && (
+            <div className="dm-box">
+              {test.steps.map((st) => (
+                <div key={st.step} className={st.ok ? 'dm-ok' : 'dm-err'} style={{ margin: '2px 0' }}>
+                  {st.ok ? '✓' : '✗'} {st.step.toUpperCase()}: {st.message}
+                </div>
+              ))}
+            </div>
+          )}
+          {msg && <p className="dm-ok">{msg}</p>}
+
+          {keyForSelected && (
+            <form onSubmit={handleSettings} className="dm-box" autoComplete="off">
+              <b>SSH user และ sudo ของเครื่องนี้</b>
+              <div className="dm-form">
+                <label>
+                  SSH user *
+                  <input
+                    className="mono"
+                    value={sUser}
+                    onChange={(e) => setSUser(e.target.value)}
+                    required
+                    spellCheck={false}
+                    autoComplete="off"
+                    name={`ssh-user-${selectedTargetId}`}
+                  />
+                </label>
+                <label>
+                  Sudo
+                  <select value={sMode} onChange={(e) => setSMode(e.target.value as SudoMode)}>
+                    <option value="none">ไม่ใช้ sudo</option>
+                    <option value="nopasswd">sudo แบบไม่ต้องใส่รหัส</option>
+                    <option value="password">sudo แบบต้องใส่รหัส</option>
+                  </select>
+                </label>
+                {sMode === 'password' && (
+                  <label>
+                    รหัส sudo ของเครื่องนี้ {keyForSelected.sudoMode === 'password' ? '(เว้นว่าง = ใช้รหัสเดิม)' : '*'}
+                    <input
+                      type="password"
+                      value={sPw}
+                      onChange={(e) => setSPw(e.target.value)}
+                      name={`sudo-pw-${selectedTargetId}`}
+                      {...NO_SAVE}
+                    />
+                  </label>
+                )}
+              </div>
+              <button type="submit" disabled={savingSettings || !sUser.trim()}>
+                {savingSettings ? 'กำลังบันทึก...' : 'บันทึก SSH user / sudo'}
+              </button>
+            </form>
+          )}
+
           {keyForSelected && (
             <div style={{ background: 'var(--chip)', padding: 16, borderRadius: 6, marginBottom: 16 }}>
               <p>
@@ -191,15 +333,16 @@ export default function SshKeyManagement() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit}>
+          <form onSubmit={handleSubmit} autoComplete="off">
             <div style={{ marginBottom: 12 }}>
               <label style={{ display: 'block', marginBottom: 4 }}>User บนเครื่องที่ key นี้ใช้ login *</label>
               <input
                 value={keyUser}
                 onChange={(e) => setKeyUser(e.target.value)}
-                placeholder="เช่น deploy"
+                placeholder="เช่น deploy หรือ user@CORP.LOCAL"
                 required
                 spellCheck={false}
+                autoComplete="off"
                 style={{ width: '100%', padding: 6, boxSizing: 'border-box', fontFamily: 'monospace' }}
               />
             </div>
@@ -223,6 +366,8 @@ export default function SshKeyManagement() {
                 value={passphrase}
                 onChange={(e) => setPassphrase(e.target.value)}
                 style={{ width: '100%', padding: 6, boxSizing: 'border-box' }}
+                name={`key-passphrase-${selectedTargetId}`}
+                {...NO_SAVE}
               />
             </div>
 
@@ -246,6 +391,8 @@ export default function SshKeyManagement() {
                   value={sudoPassword}
                   onChange={(e) => setSudoPassword(e.target.value)}
                   style={{ width: '100%', padding: 6, boxSizing: 'border-box' }}
+                  name={`sudo-pw-new-${selectedTargetId}`}
+                  {...NO_SAVE}
                 />
               </div>
             )}

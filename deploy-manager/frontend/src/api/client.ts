@@ -66,3 +66,33 @@ export async function apiUpload(path: string, formData: FormData) {
   }
   return res.json();
 }
+
+// อัปโหลดพร้อมแถบความคืบหน้า (fetch ไม่บอก progress ของการส่ง) - ไฟล์ใหญ่ เช่น import image
+export function apiUploadWithProgress(path: string, formData: FormData, onProgress: (pct: number) => void): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE_URL}${path}`);
+    const token = getToken();
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+    xhr.upload.onprogress = (e) => {
+      if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
+    };
+    xhr.onload = () => {
+      let body: any = {};
+      try {
+        body = JSON.parse(xhr.responseText);
+      } catch {
+        body = {};
+      }
+      if (xhr.status === 401 && getToken()) {
+        localStorage.removeItem('auth');
+        location.reload();
+      }
+      if (xhr.status >= 200 && xhr.status < 300) return resolve(body);
+      const message = Array.isArray(body.message) ? body.message.join(', ') : body.message;
+      reject(new Error(xhr.status === 413 ? 'ไฟล์ใหญ่เกินที่ตั้งไว้ (IMAGE_IMPORT_MAX_MB)' : message || `Request failed (${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new Error('อัปโหลดไม่สำเร็จ (การเชื่อมต่อขาด)'));
+    xhr.send(formData);
+  });
+}

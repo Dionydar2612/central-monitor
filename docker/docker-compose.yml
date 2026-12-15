@@ -229,6 +229,9 @@ services:
       # ผู้ใช้ที่ยังไม่ได้ใส่ key ของตัวเอง -> ใช้ SSH key ของ Central (ปิด: DEPLOY_USE_CENTRAL_KEY=0)
       CENTRAL_SSH_KEY: /run/central-key/central_ed25519
       DEPLOY_USE_CENTRAL_KEY: ${DEPLOY_USE_CENTRAL_KEY:-1}
+      # Build / Import: ขนาดไฟล์ image (docker save) สูงสุด · ไฟล์พักระหว่างอัปโหลดอยู่ใน volume (ไม่ใช่ใน container)
+      IMAGE_IMPORT_MAX_MB: ${DEPLOY_IMAGE_IMPORT_MAX_MB:-4096}
+      IMAGE_IMPORT_TMP: /data/import-uploads
       # ลิงก์ "เปิดใน Central" จากหน้า Hosts (ว่าง = host เดียวกับ Deploy Manager + CENTRAL_WEB_PORT)
       CENTRAL_PUBLIC_URL: ${CENTRAL_PUBLIC_URL:-}
       CENTRAL_WEB_PORT: ${CENTRAL_WEB_PORT:-8090}

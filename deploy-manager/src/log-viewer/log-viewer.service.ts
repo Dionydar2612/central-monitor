@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SshKeyService } from '../ssh-key/ssh-key.service';
 import { SshExecService } from '../terminal/ssh-exec.service';
@@ -17,6 +18,7 @@ export class LogViewerService {
     private prisma: PrismaService,
     private sshKeyService: SshKeyService,
     private sshExecService: SshExecService,
+    private audit: AuditService,
   ) {}
 
   listFoldersForTarget(targetId: number) {
@@ -26,19 +28,44 @@ export class LogViewerService {
     });
   }
 
-  upsertFolder(targetId: number, label: string, folderPath: string, filenamePattern?: string) {
-    return this.prisma.logFolder.upsert({
-      where: { targetId_label: { targetId, label } },
-      update: { folderPath, filenamePattern: filenamePattern ?? null },
-      create: { targetId, label, folderPath, filenamePattern: filenamePattern ?? null },
-    });
+  async upsertFolder(userId: number, targetId: number, label: string, folderPath: string, filenamePattern?: string) {
+    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
+    const old = await this.prisma.logFolder.findUnique({ where: { targetId_label: { targetId, label } } });
+    const show = (f: string, p?: string | null) => `${f}${p ? `/${p}` : '/*'}`;
+    return this.audit.wrap(
+      {
+        userId,
+        operationType: 'logfolder.upsert',
+        targetId,
+        targetName: target?.name,
+        detail: `${label}: ${old ? `${show(old.folderPath, old.filenamePattern)} -> ` : ''}${show(folderPath, filenamePattern)}`,
+      },
+      () =>
+        this.prisma.logFolder.upsert({
+          where: { targetId_label: { targetId, label } },
+          update: { folderPath, filenamePattern: filenamePattern ?? null },
+          create: { targetId, label, folderPath, filenamePattern: filenamePattern ?? null },
+        }),
+    );
   }
 
-  async removeFolder(targetId: number, label: string) {
-    await this.prisma.logFolder
-      .delete({ where: { targetId_label: { targetId, label } } })
-      .catch(() => undefined);
-    return { deleted: true };
+  async removeFolder(userId: number, targetId: number, label: string) {
+    const old = await this.prisma.logFolder.findUnique({ where: { targetId_label: { targetId, label } } });
+    if (!old) return { deleted: true };
+    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
+    return this.audit.wrap(
+      {
+        userId,
+        operationType: 'logfolder.remove',
+        targetId,
+        targetName: target?.name,
+        detail: `${label}: ${old.folderPath}${old.filenamePattern ? `/${old.filenamePattern}` : ''}`,
+      },
+      async () => {
+        await this.prisma.logFolder.delete({ where: { id: old.id } });
+        return { deleted: true };
+      },
+    );
   }
 
   private async getFolderOrThrow(targetId: number, label: string) {

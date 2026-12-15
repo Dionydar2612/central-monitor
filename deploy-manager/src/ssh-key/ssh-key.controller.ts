@@ -1,7 +1,8 @@
-import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post } from '@nestjs/common';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { CreateSshKeyDto } from './dto/create-ssh-key.dto';
+import { UpdateSshSettingsDto } from './dto/update-settings.dto';
 import { SshKeyService } from './ssh-key.service';
 import { Page } from '../auth/decorators/page.decorator';
 
@@ -40,6 +41,18 @@ export class SshKeyController {
       dto.sudoPassword,
       dto.remoteUser,
     );
+  }
+
+  // SSH user + sudo ของเครื่องนี้ (ไม่ต้องวาง key ใหม่)
+  @Patch('me/:targetId/settings')
+  updateSettings(@CurrentUser() user: any, @Param('targetId') targetId: string, @Body() dto: UpdateSshSettingsDto) {
+    return this.sshKeyService.updateSettings(user.sub, Number(targetId), dto);
+  }
+
+  // ทดสอบการเชื่อมต่อ (SSH + sudo) ด้วย key / user / sudo ที่ใช้จริงกับเครื่องนี้
+  @Post('me/:targetId/test')
+  test(@CurrentUser() user: any, @Param('targetId') targetId: string) {
+    return this.sshKeyService.testConnection(user.sub, Number(targetId));
   }
 
   @Delete('me/:targetId')

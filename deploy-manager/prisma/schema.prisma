@@ -28,6 +28,7 @@ model User {
   updatedAt          DateTime   @updatedAt
   sshKeys            SshKey[]
   buildJobs          BuildJob[]
+  scriptJobs         ScriptJob[]
 }
 
 model Target {
@@ -46,6 +47,8 @@ model Target {
   buildJobs       BuildJob[]
   buildProfiles   BuildProfile[]
   logFolders      LogFolder[]
+  managedServices ManagedService[]
+  scripts         ScriptDefinition[]
 }
 
 model SshKey {
@@ -98,7 +101,10 @@ model BuildProfile {
   targetId   Int
   target     Target     @relation(fields: [targetId], references: [id], onDelete: Cascade)
   label      String
-  scriptPath String
+  // build = รัน build script · import = docker load ไฟล์จาก docker save แล้ว tag เป็น <imageName>:<tag>
+  kind       String     @default("build")
+  scriptPath String     @default("")
+  imageName  String?
   createdAt  DateTime   @default(now())
   updatedAt  DateTime   @updatedAt
   buildJobs  BuildJob[]
@@ -116,6 +122,7 @@ model BuildJob {
   user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   tag            String
   sourceName     String
+  kind           String       @default("build") // "build" | "import"
   status         String       @default("running") // "running" | "success" | "failed"
   exitCode       Int?
   log            String       @default("")
@@ -166,4 +173,57 @@ model Ms365Settings {
   clientSecret    String?
   redirectUri     String?
   updatedAt       DateTime @updatedAt
+}
+
+// Service Control: service ของเครื่อง (systemd / pm2 / docker / script ใดก็ได้) + คำสั่งคงที่ที่ admin ตั้ง
+//   Staff กดสั่งได้อย่างเดียว (API รับแค่ id ไม่รับข้อความคำสั่ง) · ช่องคำสั่งว่าง = ไม่มีปุ่มนั้น
+model ManagedService {
+  id             Int      @id @default(autoincrement())
+  targetId       Int
+  target         Target   @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  name           String
+  description    String?
+  startCommand   String?
+  stopCommand    String?
+  restartCommand String?
+  // exit 0 = running · อื่น ๆ = stopped · ไม่ตั้ง / ตรวจไม่ได้ = unknown
+  statusCommand  String?
+  useSudo        Boolean  @default(false)
+  timeoutSec     Int      @default(60)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([targetId, name])
+}
+
+// Script Runner: script ที่ลงทะเบียนต่อเครื่อง รันตาม path ที่ตั้งไว้เท่านั้น (ไม่รับ parameter)
+model ScriptDefinition {
+  id          Int         @id @default(autoincrement())
+  targetId    Int
+  target      Target      @relation(fields: [targetId], references: [id], onDelete: Cascade)
+  label       String
+  description String?
+  scriptPath  String
+  workingDir  String?
+  useSudo     Boolean     @default(false)
+  timeoutMin  Int         @default(30)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+  jobs        ScriptJob[]
+
+  @@unique([targetId, label])
+}
+
+model ScriptJob {
+  id         Int              @id @default(autoincrement())
+  scriptId   Int
+  script     ScriptDefinition @relation(fields: [scriptId], references: [id], onDelete: Cascade)
+  userId     Int
+  user       User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cmTicket   String
+  status     String           @default("running") // running | success | failed
+  exitCode   Int?
+  log        String           @default("")
+  startedAt  DateTime         @default(now())
+  finishedAt DateTime?
 }

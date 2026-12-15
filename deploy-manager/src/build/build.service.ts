@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { Client } from 'ssh2';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -26,7 +26,16 @@ interface Conn {
 }
 
 @Injectable()
-export class BuildService {
+export class BuildService implements OnModuleInit {
+  // backend เริ่มใหม่ระหว่าง build / import -> job ค้าง running เปลี่ยนเป็น failed
+  async onModuleInit() {
+    const r = await this.prisma.buildJob.updateMany({
+      where: { status: 'running' },
+      data: { status: 'failed', finishedAt: new Date(), log: '(backend เริ่มทำงานใหม่ระหว่างที่งานนี้รันอยู่ - ไม่ทราบผล)' },
+    });
+    if (r.count) new Logger('Build').warn(`${r.count} build/import job(s) ค้าง running -> failed`);
+  }
+
   constructor(
     private prisma: PrismaService,
     private sshKeyService: SshKeyService,
@@ -118,6 +127,9 @@ export class BuildService {
       const profile = await this.prisma.buildProfile.findUnique({ where: { id: buildProfileId } });
       if (!profile || profile.targetId !== targetId) {
         throw new NotFoundException('Build profile not found for this target');
+      }
+      if (profile.kind === 'import') {
+        throw new BadRequestException(`profile "${profile.label}" เป็นประเภท Import image - ใช้ปุ่มเริ่ม Import แทน`);
       }
 
       conn = await this.connectionParams(userId, targetId);

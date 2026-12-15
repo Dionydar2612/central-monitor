@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { AuditService } from '../audit/audit.service';
+import { FileChangeError, writeWithBackup } from '../common/file-change';
 import { PrismaService } from '../prisma/prisma.service';
 import { SshKeyService } from '../ssh-key/ssh-key.service';
 import { SshExecService } from '../terminal/ssh-exec.service';
@@ -21,7 +22,7 @@ export class ComposeEditorService {
     const target = await this.prisma.target.findUnique({ where: { id: targetId } });
     if (!target) throw new NotFoundException('Target machine not found');
     if (!target.composeFilePath) {
-      throw new NotFoundException('This target has no composeFilePath configured');
+      throw new BadRequestException('เครื่องนี้ไม่ได้ตั้งค่า docker compose (เลือก compose ที่หน้า Hosts)');
     }
     const privateKey = await this.sshKeyService.getDecryptedPrivateKeyForUserAndTarget(
       userId,
@@ -71,49 +72,41 @@ export class ComposeEditorService {
         operationType: 'compose.write',
         targetId,
         targetName: conn.targetName,
-        detail: conn.filePath,
+        detail: `file: ${conn.filePath}`,
         cmTicket,
       },
-      () => this.writeContentRaw(userId, targetId, content),
+      (ctx) => this.writeContentRaw(userId, targetId, content, ctx),
     );
   }
 
   // Unaudited by itself — shared by writeContent (wrapped above) and
   // restoreBackup (wrapped under "compose.restore") to avoid double-logging.
-  private async writeContentRaw(userId: number, targetId: number, content: string) {
+  //   รายละเอียด audit: path · backup · ขนาด + sha256 ก่อน / หลัง (backup ไม่สำเร็จ = ไม่เขียนทับ)
+  private async writeContentRaw(
+    userId: number,
+    targetId: number,
+    content: string,
+    ctx: { setDetail: (d: string) => void },
+    restoredFrom?: string,
+  ) {
     const conn = await this.connectionParams(userId, targetId);
-
-    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
-    const backupPath = `${conn.filePath}.bak.${timestamp}`;
-
-    await this.sshExecService.exec({
-      host: conn.host,
-      port: conn.port,
-      username: conn.username,
-      privateKey: conn.privateKey,
-      command: `${conn.sudoPrefix}sh -c "cp -p ${shQuote(conn.filePath)} ${shQuote(backupPath)} 2>/dev/null || true"`,
-      sudoPassword: conn.sudoPassword,
-    });
-
-    const base64Content = Buffer.from(content, 'utf-8').toString('base64');
-    const result = await this.sshExecService.exec({
-      host: conn.host,
-      port: conn.port,
-      username: conn.username,
-      privateKey: conn.privateKey,
-      command: `${conn.sudoPrefix}sh -c "echo ${shQuote(base64Content)} | base64 -d | tee ${shQuote(
-        conn.filePath,
-      )} > /dev/null"`,
-      sudoPassword: conn.sudoPassword,
-    });
-
-    if (result.code !== 0) {
-      throw new BadRequestException(
-        `Failed to save docker-compose.yml: ${result.stderr.trim() || 'unknown error'}`,
-      );
+    const run = (command: string) =>
+      this.sshExecService.exec({
+        host: conn.host,
+        port: conn.port,
+        username: conn.username,
+        privateKey: conn.privateKey,
+        command,
+        sudoPassword: conn.sudoPassword,
+      });
+    try {
+      const r = await writeWithBackup({ run, sudoPrefix: conn.sudoPrefix, path: conn.filePath, content, head: 'compose', restoredFrom });
+      ctx.setDetail(r.lines.join('\n'));
+      return { backupPath: r.backupPath, saved: true };
+    } catch (e) {
+      if (e instanceof FileChangeError) ctx.setDetail(e.auditLines.join('\n'));
+      throw e;
     }
-
-    return { backupPath, saved: true };
   }
 
   async listBackups(userId: number, targetId: number) {
@@ -169,7 +162,7 @@ export class ComposeEditorService {
         detail: `${conn.filePath} <- ${backupPath}`,
         cmTicket,
       },
-      async () => {
+      async (ctx) => {
         const readResult = await this.sshExecService.exec({
           host: conn.host,
           port: conn.port,
@@ -183,29 +176,38 @@ export class ComposeEditorService {
             `Failed to read backup: ${readResult.stderr.trim() || 'unknown error'}`,
           );
         }
-        return this.writeContentRaw(userId, targetId, readResult.stdout);
+        return this.writeContentRaw(userId, targetId, readResult.stdout, ctx, backupPath);
       },
     );
   }
 
   async deleteBackup(userId: number, targetId: number, backupPath: string) {
     const conn = await this.connectionParams(userId, targetId);
-    if (!backupPath.startsWith(`${conn.filePath}.bak.`)) {
+    if (!backupPath.startsWith(`${conn.filePath}.bak.`) || /[\r\n]|\/\.\.\//.test(backupPath)) {
       throw new BadRequestException('Invalid backup path for this file');
     }
-    const result = await this.sshExecService.exec({
-      host: conn.host,
-      port: conn.port,
-      username: conn.username,
-      privateKey: conn.privateKey,
-      command: `${conn.sudoPrefix}rm -f ${shQuote(backupPath)}`,
-      sudoPassword: conn.sudoPassword,
-    });
-    if (result.code !== 0) {
-      throw new BadRequestException(
-        `Failed to delete backup: ${result.stderr.trim() || 'unknown error'}`,
-      );
-    }
-    return { deleted: true };
+    return this.auditService.wrap(
+      {
+        userId,
+        operationType: 'compose.backup.delete',
+        targetId,
+        targetName: conn.targetName,
+        detail: `compose\nfile: ${conn.filePath}\nbackup deleted: ${backupPath}`,
+      },
+      async () => {
+        const result = await this.sshExecService.exec({
+          host: conn.host,
+          port: conn.port,
+          username: conn.username,
+          privateKey: conn.privateKey,
+          command: `${conn.sudoPrefix}rm -f ${shQuote(backupPath)}`,
+          sudoPassword: conn.sudoPassword,
+        });
+        if (result.code !== 0) {
+          throw new BadRequestException(`Failed to delete backup: ${result.stderr.trim() || 'unknown error'}`);
+        }
+        return { deleted: true };
+      },
+    );
   }
 }

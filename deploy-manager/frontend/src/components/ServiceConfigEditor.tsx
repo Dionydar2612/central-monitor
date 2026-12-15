@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
+  addConfigFile,
   deleteBackup,
+  removeConfigFile,
   getServiceConfig,
   listBackups,
   previewBackup,
@@ -13,10 +15,19 @@ import {
 import { promptCmTicket } from '../utils/cmTicket';
 interface Props {
   targetId: number;
+  // ชื่อ compose service หรือ managed:<id> (Service) / script:<id> (Script)
   serviceName: string;
+  // ชื่อที่แสดง เช่น service "web-api" (ไม่ส่ง = serviceName)
+  title?: string;
+  // admin: เพิ่ม / เอาไฟล์ออกจากรายการได้ในหน้านี้
+  canManage?: boolean;
   onClose: () => void;
 }
-function ServiceConfigEditor({ targetId, serviceName, onClose }: Props) {
+function ServiceConfigEditor({ targetId, serviceName, title, canManage, onClose }: Props) {
+  const name = title ?? serviceName;
+  const [manage, setManage] = useState(false);
+  const [newLabel, setNewLabel] = useState('');
+  const [newPath, setNewPath] = useState('');
   const [files, setFiles] = useState<ServiceConfigFile[]>([]);
   const [activeLabel, setActiveLabel] = useState<string | null>(null);
   const [content, setContent] = useState('');
@@ -40,9 +51,10 @@ function ServiceConfigEditor({ targetId, serviceName, onClose }: Props) {
       const config = await getServiceConfig(targetId, serviceName);
       const list = config?.files ?? [];
       setFiles(list);
-      if (list.length > 0) {
+      if (list.length > 0 && !list.some((f) => f.label === activeLabel)) {
         selectTab(list[0].label);
       }
+      if (!list.length) setActiveLabel(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -62,9 +74,32 @@ function ServiceConfigEditor({ targetId, serviceName, onClose }: Props) {
       setLoadingContent(false);
     }
   }
+  async function addFile() {
+    if (!newLabel.trim() || !newPath.trim()) return;
+    setError('');
+    try {
+      await addConfigFile(targetId, serviceName, newLabel.trim(), newPath.trim());
+      setNewLabel('');
+      setNewPath('');
+      await loadFiles();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
+  async function removeFile(label: string) {
+    if (!window.confirm(`เอา "${label}" ออกจากรายการไฟล์ที่แก้ได้? (ไฟล์บนเครื่องไม่ถูกลบ)`)) return;
+    setError('');
+    try {
+      await removeConfigFile(targetId, serviceName, label);
+      if (activeLabel === label) setActiveLabel(null);
+      await loadFiles();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  }
   async function handleSave() {
     if (!activeLabel) return;
-    const cmTicket = promptCmTicket(`บันทึก config "${activeLabel}" (${serviceName})`);
+    const cmTicket = promptCmTicket(`บันทึก config "${activeLabel}" (${name})`);
     if (!cmTicket) return;
     setSaving(true);
     setError('');
@@ -173,11 +208,40 @@ function ServiceConfigEditor({ targetId, serviceName, onClose }: Props) {
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', marginBottom: 12 }}>
-          <strong>Config Editor — {serviceName}</strong>
-          <button style={{ marginLeft: 'auto' }} onClick={onClose}>
+          <strong>Config Editor — {name}</strong>
+          {canManage && (
+            <button style={{ marginLeft: 'auto' }} onClick={() => setManage((v) => !v)}>
+              {manage ? 'ซ่อนการจัดการไฟล์' : 'จัดการไฟล์ (admin)'}
+            </button>
+          )}
+          <button style={{ marginLeft: canManage ? 8 : 'auto' }} onClick={onClose}>
             ปิด
           </button>
         </div>
+        {manage && canManage && (
+          <div style={{ border: '1px solid var(--line)', borderRadius: 6, padding: 10, marginBottom: 10 }}>
+            {files.map((f) => (
+              <div key={f.label} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '3px 0' }}>
+                <b style={{ minWidth: 120 }}>{f.label}</b>
+                <span style={{ fontFamily: 'monospace', fontSize: 12, flex: 1, wordBreak: 'break-all' }}>{f.filePath}</span>
+                <button onClick={() => removeFile(f.label)}>เอาออก</button>
+              </div>
+            ))}
+            <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+              <input placeholder="ชื่อ เช่น app.env" value={newLabel} onChange={(e) => setNewLabel(e.target.value)} autoComplete="off" />
+              <input
+                placeholder="/opt/app/app.env"
+                value={newPath}
+                onChange={(e) => setNewPath(e.target.value)}
+                style={{ flex: 1, minWidth: 220, fontFamily: 'monospace' }}
+                autoComplete="off"
+              />
+              <button onClick={addFile} disabled={!newLabel.trim() || !newPath.trim()}>
+                เพิ่ม / เปลี่ยน path
+              </button>
+            </div>
+          </div>
+        )}
         {error && <div style={{ color: '#e5484d', marginBottom: 8 }}>{error}</div>}
         <div style={{ display: 'flex', gap: 4, borderBottom: '1px solid var(--line)', flexWrap: 'wrap' }}>
           {files.map((f) => (
@@ -304,7 +368,8 @@ function ServiceConfigEditor({ targetId, serviceName, onClose }: Props) {
           </>
         ) : (
           <div style={{ padding: 20, color: 'var(--mut)' }}>
-            ยังไม่มีไฟล์ config ที่ตั้งไว้สำหรับ service นี้ — ให้ admin ไปตั้งค่าที่หน้า "Config Files" ก่อน
+            ยังไม่มีไฟล์ config ที่ตั้งไว้สำหรับ {name}
+            {canManage ? ' — กด "จัดการไฟล์ (admin)" เพื่อเพิ่ม' : ' — ให้ admin เพิ่มไฟล์ก่อน'}
           </div>
         )}
       </div>

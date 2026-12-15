@@ -1293,6 +1293,7 @@ class Backend(unittest.TestCase):
             self.assertEqual(self.login("admin", "rootpass"), 200)
             d = c.get("/api/users").json
             self.assertIn("ssh-key", [p["key"] for p in d["pages"]["deploy"]])
+            self.assertTrue({"services", "scripts"} <= {p["key"] for p in d["pages"]["deploy"]})   # Deploy Manager v1.1
             self.assertIn(c.get("/users").status_code, (200, 404))   # 404 = ไม่มีไฟล์หน้าเว็บในเทสต์ (ผ่านการตรวจสิทธิ์แล้ว)
             r = c.post("/api/users", json={"username": "ann", "password": "password1", "role": "viewer", "email": "ann@example.com",
                                            "display_name": "Ann", "access": {"central": ["events", "analytics"], "deploy": ["build", "ssh-key"]}})
@@ -1429,3 +1430,41 @@ class GroupDepth(unittest.TestCase):
         self.assertEqual(err, {})
         targets_service.clean_group(ten + "/L10", err)
         self.assertIn("group", err)
+
+
+class DeployManagerHandover(unittest.TestCase):
+    """Deploy Manager ตามเอกสารส่งมอบ v1.1 - v1.7: migration / เมนู / API หลักครบ (ทดสอบ API จริง: deploy-manager/test-harness)"""
+    D = os.path.join(ROOT, "deploy-manager")
+
+    def _read(self, rel):
+        with open(os.path.join(self.D, rel), encoding="utf-8") as f:
+            return f.read()
+
+    def test_migrations_and_schema(self):
+        mig = os.path.join(self.D, "prisma", "migrations")
+        names = sorted(os.listdir(mig))
+        for m in ("20261215090000_add_service_control_and_scripts", "20261215100000_image_import"):
+            self.assertIn(m, names)
+            self.assertTrue(os.path.exists(os.path.join(mig, m, "migration.sql")))
+        self.assertEqual(names[-1], "migration_lock.toml")
+        self.assertEqual(names[-2], "20261215100000_image_import")          # migration ใหม่อยู่หลังตัวที่ deploy แล้ว
+        schema = self._read("prisma/schema.prisma")
+        for m in ("model ManagedService", "model ScriptDefinition", "model ScriptJob", 'kind       String     @default("build")'):
+            self.assertIn(m, schema)
+
+    def test_routes_and_menus(self):
+        app = self._read("src/app.module.ts")
+        self.assertIn("ServiceControlModule", app)
+        self.assertIn("ScriptRunnerModule", app)
+        self.assertIn("useGlobalFilters(new AllExceptionsFilter())", self._read("src/main.ts"))
+        self.assertIn("@Patch('me/:targetId/settings')", self._read("src/ssh-key/ssh-key.controller.ts"))
+        self.assertIn("@Post('me/:targetId/test')", self._read("src/ssh-key/ssh-key.controller.ts"))
+        c = self._read("src/container/container.controller.ts")
+        self.assertIn("up-all", c)
+        self.assertIn("down-all", c)
+        self.assertIn("export.csv", self._read("src/audit/audit.controller.ts"))
+        self.assertIn("SUDO_PROMPT", self._read("src/ssh-key/ssh-key.service.ts"))
+        ui = self._read("frontend/src/App.tsx")
+        for v in ("'services'", "'scripts'", "ServiceControlView", "ScriptRunnerView"):
+            self.assertIn(v, ui)
+        self.assertIn("test-harness", self._read(".dockerignore"))

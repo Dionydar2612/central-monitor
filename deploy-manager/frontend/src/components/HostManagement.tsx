@@ -220,13 +220,14 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
               <th>Login เป็น</th>
               <th>SSH Key</th>
               <th>Compose file</th>
+              <th>Services / Scripts</th>
               <th></th>
             </tr>
           </thead>
           <tbody>
             {targets.length === 0 && (
               <tr>
-                <td colSpan={6} style={{ color: 'var(--mut)', textAlign: 'center' }}>
+                <td colSpan={7} style={{ color: 'var(--mut)', textAlign: 'center' }}>
                   ยังไม่มีเครื่อง · เครื่อง Linux ใน Central Monitor จะขึ้นที่นี่เอง
                 </td>
               </tr>
@@ -295,6 +296,10 @@ export default function HostManagement({ isAdmin }: HostManagementProps) {
                       )}
                     </>
                   )}
+                </td>
+                <td style={{ fontSize: 13, whiteSpace: 'nowrap' }} title="ตั้งที่เมนู Services / Scripts">
+                  <span className="dm-badge">{t.hasCompose ? 'compose' : 'ไม่มี compose'}</span>{' '}
+                  {t.serviceCount ?? 0} service · {t.scriptCount ?? 0} script
                 </td>
                 <td style={{ whiteSpace: 'nowrap', textAlign: 'right' }}>
                   <button onClick={() => runCheck(t)} disabled={checking && checkFor === t.id}>

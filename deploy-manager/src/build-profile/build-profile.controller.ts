@@ -1,4 +1,5 @@
 import { Body, Controller, Delete, Get, Param, Post } from '@nestjs/common';
+import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { BuildProfileService } from './build-profile.service';
 import { UpsertBuildProfileDto } from './dto/upsert-build-profile.dto';
@@ -16,13 +17,13 @@ export class BuildProfileController {
 
   @Roles('ADMIN')
   @Post(':targetId')
-  upsert(@Param('targetId') targetId: string, @Body() dto: UpsertBuildProfileDto) {
-    return this.buildProfileService.upsert(Number(targetId), dto.label, dto.scriptPath);
+  upsert(@CurrentUser() user: any, @Param('targetId') targetId: string, @Body() dto: UpsertBuildProfileDto) {
+    return this.buildProfileService.upsert(user.sub, Number(targetId), dto);
   }
 
   @Roles('ADMIN')
   @Delete(':targetId/:label')
-  remove(@Param('targetId') targetId: string, @Param('label') label: string) {
-    return this.buildProfileService.remove(Number(targetId), label);
+  remove(@CurrentUser() user: any, @Param('targetId') targetId: string, @Param('label') label: string) {
+    return this.buildProfileService.remove(user.sub, Number(targetId), label);
   }
 }

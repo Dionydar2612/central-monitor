@@ -11,6 +11,10 @@ export interface Target {
   source?: 'manual' | 'central';
   inCentral?: boolean | null;
   centralGroup?: string | null;
+  // หน้า Hosts: มี compose ไหม · service / script ที่ตั้งไว้กี่รายการ
+  hasCompose?: boolean;
+  serviceCount?: number;
+  scriptCount?: number;
   // ผู้ใช้คนนี้เข้าเครื่องด้วย user / key อะไร (ตั้งที่ My SSH Keys)
   myAccess?: {
     loginAs: string;

@@ -10,3 +10,4 @@ frontend/.env*
 .git
 *.md
 .env
+test-harness

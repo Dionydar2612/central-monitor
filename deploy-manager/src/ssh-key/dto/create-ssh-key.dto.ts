@@ -17,7 +17,7 @@ export class CreateSshKeyDto {
   @IsString()
   sudoPassword?: string;
 
-  // user บนเครื่องปลายทางที่ key นี้ login (ต้องใส่)
-  @Matches(/^[a-z_][a-z0-9_.-]{0,31}\$?$/i, { message: 'ต้องใส่ user บนเครื่อง (ชื่อแบบ Linux)' })
+  // user บนเครื่องปลายทางที่ key นี้ login (ต้องใส่) · A-Z a-z 0-9 . _ - @ ห้ามขึ้นต้นด้วย -
+  @Matches(/^[A-Za-z0-9._@][A-Za-z0-9._@-]{0,63}\$?$/, { message: 'ต้องใส่ SSH user ของเครื่อง (A-Z a-z 0-9 . _ - @ ห้ามขึ้นต้นด้วย -)' })
   remoteUser!: string;
 }

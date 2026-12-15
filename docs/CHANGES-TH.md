@@ -1,3 +1,12 @@
+# เพิ่มเติม (15 ธ.ค. 2026): Deploy Manager ตามเอกสารส่งมอบ v1.1 - v1.7
+- เมนูใหม่ Services (start / stop / restart ตามคำสั่งที่ admin ตั้ง) และ Scripts (รัน script แบบ job + log + ประวัติ) · Config ไฟล์ของ service / script
+- Audit Log: การแก้ไฟล์มี path / backup / ขนาด / sha256 · backup ไม่สำเร็จไม่เขียนทับ · กรอง / แบ่งหน้า / Export CSV
+- My SSH Keys: ทดสอบการเชื่อมต่อ (SSH + sudo) · แก้ SSH user / sudo ไม่ต้องวาง key ใหม่ · ข้อความ sudo / SSH ชัดเจนแทน 500 · ช่องรหัสไม่ให้ browser เติมเอง
+- Build / Import: import image จาก docker save · Container Status: Up / Down ทั้งหมด · เครื่องไม่มี compose ไม่ error
+- Central > User Management: สิทธิ์หน้า Services / Scripts · deploy: `cm-update --rebuild` (มี migration 2 ตัว backend รันเอง) · คู่มือ docs/DEPLOY-MANAGER-TH.md
+
+---
+
 # เพิ่มเติม (14 ธ.ค. 2026): log วินิจฉัยบนเครื่อง Windows (โฟลเดอร์ logs ข้าง zip)
 - WinRM (module 1.1.6): `logs\cm-monitor-YYYYMMDD.log` เขียนเมื่อมีปัญหา: คำสั่ง Get-CM* ล้ม (ข้อความ + บรรทัด) / ช้า > 5 วิ / RAM session ≥ 100 MB · ทุก session ใหม่บันทึก event ของ WinRM + wsmprovhost crash = เหตุที่ session ก่อนจบ · มี `=> CAUSE:` บอกสาเหตุ
 - cm-monitor เขียนได้เฉพาะโฟลเดอร์ logs นั้น (setup ให้สิทธิ์ / remove เอาออก) · ติดตั้งจากหน้าเว็บ → `C:\ProgramData\CentralMonitor\logs`

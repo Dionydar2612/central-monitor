@@ -42,12 +42,32 @@
 
 เครื่องที่เลือกล่าสุดจะถูกเลือกไว้ทุกหน้า (Terminal / Container / Images / Logs ...) ไม่ต้องเลือกซ้ำ
 
+## ฟีเจอร์ตามเอกสารส่งมอบ v1.1 - v1.7
+
+| เวอร์ชัน | เมนู | ทำอะไร |
+|---|---|---|
+| 1.1 | **Services** | admin ตั้ง service ต่อเครื่อง (คำสั่ง start / stop / restart / status คงที่ · systemd / pm2 / docker / script ใดก็ได้) · Staff กดสั่ง + CM ticket · status: exit 0 = running, อื่น = stopped, ไม่ตั้ง / sudo หรือ SSH ล้ม = unknown · 1 action ต่อ service |
+| 1.1 | **Scripts** | admin ลงทะเบียน script (absolute path · working dir · sudo · timeout นาที) · รันแบบ job ดู log ระหว่างรัน + ประวัติ · ไม่รับ parameter · 1 run ต่อ script · log เก็บท้ายสุด 1,000,000 ตัวอักษร · backend เริ่มใหม่ = job ค้างเป็น failed |
+| 1.1 | Container / Images | เครื่องที่ไม่มี compose ขึ้น "เครื่องนี้ไม่ได้ตั้งค่า docker compose" แทน error · หน้า Hosts แสดง compose / จำนวน service / script |
+| 1.2 | **Audit Log** | การแก้ไฟล์บันทึก path · backup อยู่ไหน · ขนาด + sha256 ก่อน / หลัง (`(content unchanged)` ถ้าเหมือนเดิม) · backup ไม่สำเร็จ = **ไม่เขียนทับ** · บันทึกการแก้ Hosts / Log Folders / Build Profiles / ไฟล์ config / SSH key ด้วย · กรองประเภท / operation / เครื่อง / ผล / วันที่ (เวลาไทย) / ผู้ทำ / ค้นข้อความ · หน้าละ 100 · Export CSV (สูงสุด 10,000 · Excel ภาษาไทยได้) |
+| 1.3 | Services / Scripts | ปุ่ม **Config** ต่อ service / script (editor + auto-backup + rollback + audit ชุดเดียวกับ compose) · admin: **จัดการไฟล์ (admin)** ใน editor หรือหน้า Config Files (เลือก Compose service / Service / Script) |
+| 1.4 | **My SSH Keys** | ปุ่ม **ทดสอบการเชื่อมต่อ (SSH + sudo)** · ฟอร์ม **SSH user และ sudo ของเครื่องนี้** (ไม่ต้องวาง key ใหม่) · ข้อความบอกเครื่อง + วิธีแก้: รหัส sudo ผิด / ต้องใส่รหัส / requiretty / ไม่มีสิทธิ์ sudo / ต่อ SSH ไม่ได้ (ECONNREFUSED ...) / login ไม่ผ่าน แทน 500 |
+| 1.5 | **Build / Import** | profile ประเภท **Import image สำเร็จรูป** (ชื่อ image ไม่มี tag) · แนบไฟล์ `docker save` (.tar / .tar.gz / .tgz, image เดียว) + tag -> docker load -> docker tag `<image>:<tag>` · แถบความคืบหน้า · เช็กพื้นที่ /tmp ก่อน · ลบไฟล์ชั่วคราวทั้งสองฝั่ง · audit `image.import` (ขนาด / sha256 / image ในไฟล์ / image id) · ขนาดสูงสุด `DEPLOY_IMAGE_IMPORT_MAX_MB` |
+| 1.5.1 | My SSH Keys | ช่องรหัสไม่ให้ browser จำ / เติมให้เครื่องอื่น · ยืนยันชื่อเครื่อง + user@host ก่อนเปลี่ยนรหัส sudo · คอลัมน์แก้ไขล่าสุด · รองรับ PAM prompt ของตัวเอง (`Password for user@CORP.LOCAL:`) |
+| 1.6 | My SSH Keys | SSH user ผูกกับ key ของผู้ใช้แต่ละคน (มีอยู่แล้ว) · รับ user แบบ domain (`.` `_` `-` `@`) ห้ามขึ้นต้นด้วย `-` · audit `sshkey.create / update / delete` (ไม่บันทึกรหัส) |
+| 1.7 | Container Status | **Up ทั้งหมด** (`up -d --force-recreate` รายงาน running x/y + ตัวไม่ปกติ) · **Down ทั้งหมด** (`docker compose down` ต้องพิมพ์ชื่อเครื่อง) · lock stack กับราย service · timeout stack 10 นาที / ราย service 5 นาที · ตรวจ exit code ของ docker compose |
+
+สิทธิ์หน้า **Services** / **Scripts**: Central > User Management > สิทธิ์ Deploy Manager (ผู้ใช้เดิมต้องติ๊กเพิ่ม) · เพิ่ม / แก้ / ลบ service, script = admin เท่านั้น
+ต่างจากเอกสารส่งมอบ: ผู้ใช้ / MS365 อยู่ที่ Central · เครื่องที่ผู้ใช้เห็นตาม Central > User Management · deploy ด้วย `cm-update --rebuild` (backend รัน migration `20261215090000_add_service_control_and_scripts`, `20261215100000_image_import` เอง)
+ทดสอบ API โดยไม่ต้องมีเครื่องจริง: `deploy-manager/test-harness/` (SSH / sudo / docker จำลอง 91 กรณี)
+
 ## ค่าเพิ่มเติมใน docker/.env
 
 - `DEPLOY_MANAGER_PORT` (ค่าเริ่มต้น 8091)
 - `DEPLOY_MANAGER_BIND` ว่าง = ใช้ค่าเดียวกับ `CENTRAL_WEB_BIND`
 - `DEPLOY_MANAGER_URL` ถ้าเข้าผ่าน reverse proxy / ชื่อโดเมน ให้ใส่ URL เต็ม การ์ดจะลิงก์ไปที่นี่แทน
 - `DEPLOY_MANAGER_ORIGIN` origin ที่เบราว์เซอร์ใช้ (CORS) เช่น `http://172.25.16.148:8091`
+- `DEPLOY_IMAGE_IMPORT_MAX_MB` ขนาดไฟล์ import image สูงสุด (ค่าเริ่มต้น 4096) ไฟล์พักอยู่ใน volume `/data/import-uploads`
 - `CENTRAL_PUBLIC_URL` URL ของ Central สำหรับลิงก์จาก Deploy Manager (ว่าง = host เดียวกัน + `CENTRAL_WEB_PORT`)
 
 ## ข้อควรระวัง

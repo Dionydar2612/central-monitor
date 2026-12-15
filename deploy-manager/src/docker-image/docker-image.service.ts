@@ -72,7 +72,7 @@ export class DockerImageService {
     const target = await this.prisma.target.findUnique({ where: { id: targetId } });
     if (!target) throw new NotFoundException('Target machine not found');
     if (!target.composeFilePath) {
-      throw new NotFoundException('This target has no composeFilePath configured');
+      throw new BadRequestException('เครื่องนี้ไม่ได้ตั้งค่า docker compose (เลือก compose ที่หน้า Hosts)');
     }
     const privateKey = await this.sshKeyService.getDecryptedPrivateKeyForUserAndTarget(
       userId,

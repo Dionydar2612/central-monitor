@@ -8,6 +8,9 @@ import {
   removeConfigFile,
   type ServiceConfigData,
 } from '../api/serviceConfigs';
+import { listServices, type ManagedService } from '../api/services';
+import { listScripts, type ScriptDef } from '../api/scripts';
+import { managedKey, ownerKind, scriptKey } from '../utils/configKeys';
 
 interface Target {
   id: number;
@@ -28,6 +31,10 @@ function ConfigFileSettings() {
   const [error, setError] = useState('');
 
   const [newServiceName, setNewServiceName] = useState('');
+  // ไฟล์ config ของ: compose service (พิมพ์ชื่อ) / Service / Script (เลือกจากรายการ)
+  const [newKind, setNewKind] = useState<'compose' | 'service' | 'script'>('compose');
+  const [services, setServices] = useState<ManagedService[]>([]);
+  const [scripts, setScripts] = useState<ScriptDef[]>([]);
   const [newLabel, setNewLabel] = useState('');
   const [newFilePath, setNewFilePath] = useState('');
   const [note, setNote] = useState('');
@@ -53,6 +60,9 @@ function ConfigFileSettings() {
     try {
       const data = await listServiceConfigsForTarget(targetId);
       setConfigs(data);
+      // ไม่มีสิทธิ์หน้า Services / Scripts = เลือกได้แค่ compose service
+      listServices(targetId).then((r) => setServices(r.items)).catch(() => setServices([]));
+      listScripts(targetId).then((r) => setScripts(r.items)).catch(() => setScripts([]));
       const t = targets.find((x) => x.id === targetId);
       if (!data.length && t?.composeFilePath && !autoImported.has(targetId)) {
         autoImported.add(targetId);
@@ -95,7 +105,7 @@ function ConfigFileSettings() {
 
   async function handleRemoveFile(serviceName: string, label: string) {
     if (targetId === null) return;
-    if (!window.confirm(`ลบ "${label}" ออกจากรายการที่แก้ไขได้ของ "${serviceName}"?`)) return;
+    if (!window.confirm(`ลบ "${label}" ออกจากรายการที่แก้ไขได้ของ ${ownerName(serviceName)}?`)) return;
     setError('');
     try {
       await removeConfigFile(targetId, serviceName, label);
@@ -103,6 +113,15 @@ function ConfigFileSettings() {
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
+  }
+
+  // ชื่อที่แสดง: compose service / Service "x" / Script "y"
+  function ownerName(key: string) {
+    const k = ownerKind(key);
+    const id = Number(key.split(':')[1]);
+    if (k === 'service') return `Service "${services.find((x) => x.id === id)?.name ?? `#${id}`}"`;
+    if (k === 'script') return `Script "${scripts.find((x) => x.id === id)?.label ?? `#${id}`}"`;
+    return key;
   }
 
   return (
@@ -135,7 +154,8 @@ function ConfigFileSettings() {
 
       {configs.map((config) => (
         <div key={config.id} style={{ border: '1px solid var(--line)', borderRadius: 6, padding: 16, marginBottom: 16 }}>
-          <strong>{config.serviceName}</strong>
+          <strong>{ownerName(config.serviceName)}</strong>
+          {ownerKind(config.serviceName) === 'compose' && <span className="dm-badge" style={{ marginLeft: 6 }}>compose</span>}
           <table style={{ width: '100%', borderCollapse: 'collapse', marginTop: 8 }}>
             <thead>
               <tr style={{ textAlign: 'left', borderBottom: '1px solid var(--line)' }}>
@@ -168,13 +188,45 @@ function ConfigFileSettings() {
       ))}
 
       <div style={{ border: '1px dashed var(--soft)', borderRadius: 6, padding: 16 }}>
-        <strong>เพิ่ม service ใหม่</strong>
+        <strong>เพิ่มไฟล์ config ให้</strong>
         <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-          <input
-            placeholder="ชื่อ service (เช่น tqinsight_web_be)"
-            value={newServiceName}
-            onChange={(e) => setNewServiceName(e.target.value)}
-          />
+          <select
+            value={newKind}
+            onChange={(e) => {
+              setNewKind(e.target.value as 'compose' | 'service' | 'script');
+              setNewServiceName('');
+            }}
+          >
+            <option value="compose">Compose service</option>
+            <option value="service" disabled={!services.length}>
+              Service (เมนู Services)
+            </option>
+            <option value="script" disabled={!scripts.length}>
+              Script (เมนู Scripts)
+            </option>
+          </select>
+          {newKind === 'compose' ? (
+            <input
+              placeholder="ชื่อ service (เช่น tqinsight_web_be)"
+              value={newServiceName}
+              onChange={(e) => setNewServiceName(e.target.value)}
+            />
+          ) : (
+            <select value={newServiceName} onChange={(e) => setNewServiceName(e.target.value)}>
+              <option value="">— เลือก —</option>
+              {newKind === 'service'
+                ? services.map((x) => (
+                    <option key={x.id} value={managedKey(x.id)}>
+                      {x.name}
+                    </option>
+                  ))
+                : scripts.map((x) => (
+                    <option key={x.id} value={scriptKey(x.id)}>
+                      {x.label}
+                    </option>
+                  ))}
+            </select>
+          )}
           <input placeholder="Label (เช่น .env)" value={newLabel} onChange={(e) => setNewLabel(e.target.value)} />
           <input
             placeholder="File path เต็ม (เช่น /opt/app/tqinsight_web_be/.env)"

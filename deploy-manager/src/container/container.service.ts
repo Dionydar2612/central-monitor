@@ -1,4 +1,4 @@
-import { Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import * as path from 'path';
 import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -18,6 +18,14 @@ function shQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
+const SERVICE_TIMEOUT_MS = 5 * 60_000;  // up / down ราย service (pull image ได้)
+const STACK_TIMEOUT_MS = 10 * 60_000;   // Up / Down ทั้งหมด
+export const NO_COMPOSE = 'เครื่องนี้ไม่ได้ตั้งค่า docker compose (เลือก compose ที่หน้า Hosts)';
+
+function failMessage(r: { stdout: string; stderr: string; code: number | null }) {
+  return (r.stderr.trim() || r.stdout.trim() || `exit code ${r.code}`).slice(-3000);
+}
+
 @Injectable()
 export class ContainerService {
   constructor(
@@ -32,7 +40,7 @@ export class ContainerService {
     const target = await this.prisma.target.findUnique({ where: { id: targetId } });
     if (!target) throw new NotFoundException('Target machine not found');
     if (!target.composeFilePath) {
-      throw new NotFoundException('This target has no composeFilePath configured');
+      throw new BadRequestException(NO_COMPOSE);
     }
     const privateKey = await this.sshKeyService.getDecryptedPrivateKeyForUserAndTarget(
       userId,
@@ -56,7 +64,7 @@ export class ContainerService {
     };
   }
 
-  private async execCompose(userId: number, targetId: number, args: string) {
+  private async execCompose(userId: number, targetId: number, args: string, timeoutMs?: number) {
     const conn = await this.connectionParams(userId, targetId);
     const command = `${conn.sudoPrefix}sh -c "cd ${shQuote(conn.composeDir)} && docker compose -f ${shQuote(
       conn.composeFile,
@@ -68,6 +76,7 @@ export class ContainerService {
       privateKey: conn.privateKey,
       command,
       sudoPassword: conn.sudoPassword,
+      timeoutMs,
     });
   }
 
@@ -124,7 +133,8 @@ export class ContainerService {
           cmTicket,
         },
         async () => {
-          await this.execCompose(userId, targetId, `up -d --force-recreate ${shQuote(service)}`);
+          const r = await this.execCompose(userId, targetId, `up -d --force-recreate ${shQuote(service)}`, SERVICE_TIMEOUT_MS);
+          if (r.code !== 0) throw new BadRequestException(`docker compose up ${service} ล้มเหลว: ${failMessage(r)}`);
           await new Promise((resolve) => setTimeout(resolve, 3000));
           const status = await this.listStatus(userId, targetId);
           const row = status.find((s) => s.service === service);
@@ -151,7 +161,8 @@ export class ContainerService {
           cmTicket,
         },
         async () => {
-          await this.execCompose(userId, targetId, `stop ${shQuote(service)}`);
+          const r = await this.execCompose(userId, targetId, `stop ${shQuote(service)}`, SERVICE_TIMEOUT_MS);
+          if (r.code !== 0) throw new BadRequestException(`docker compose stop ${service} ล้มเหลว: ${failMessage(r)}`);
           const status = await this.listStatus(userId, targetId);
           const row = status.find((s) => s.service === service);
           return { service, row };
@@ -159,6 +170,63 @@ export class ContainerService {
       );
     } finally {
       this.lockService.release(targetId, service);
+    }
+  }
+
+  // Up ทั้งหมด: docker compose up -d --force-recreate ทุก service แล้วรายงาน running x/y + ตัวที่ไม่ปกติ
+  async upAll(userId: number, targetId: number, cmTicket: string) {
+    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
+    if (!target) throw new NotFoundException('Target machine not found');
+    if (!target.composeFilePath) throw new BadRequestException(NO_COMPOSE);
+    this.lockService.acquireStack(targetId);
+    try {
+      return await this.auditService.wrap(
+        { userId, operationType: 'compose.up.all', targetId, targetName: target.name, detail: target.composeFilePath, cmTicket },
+        async (ctx) => {
+          const r = await this.execCompose(userId, targetId, 'up -d --force-recreate', STACK_TIMEOUT_MS);
+          if (r.code !== 0) throw new BadRequestException(`docker compose up ทั้งหมดล้มเหลว: ${failMessage(r)}`);
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          const rows = await this.listStatus(userId, targetId);
+          const bad = rows.filter((x) => x.state !== 'running' || /restarting/i.test(x.status));
+          const running = rows.length - bad.length;
+          ctx.setDetail(
+            `${target.composeFilePath}\nrunning ${running}/${rows.length}` +
+              (bad.length ? `\nไม่ปกติ: ${bad.map((b) => `${b.service} (${b.state} ${b.status})`).join(', ')}` : ''),
+          );
+          return { running, total: rows.length, unhealthy: bad, rows, output: failMessage({ ...r, code: 0 }) };
+        },
+      );
+    } finally {
+      this.lockService.releaseStack(targetId);
+    }
+  }
+
+  // Down ทั้งหมด: docker compose down (หยุด + ลบ container / network ของ stack · volume ยังอยู่)
+  async downAll(userId: number, targetId: number, cmTicket: string, confirmName?: string) {
+    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
+    if (!target) throw new NotFoundException('Target machine not found');
+    if (!target.composeFilePath) throw new BadRequestException(NO_COMPOSE);
+    if ((confirmName ?? '').trim() !== target.name) {
+      throw new BadRequestException(`พิมพ์ชื่อเครื่อง "${target.name}" ให้ตรงเพื่อยืนยัน Down ทั้งหมด`);
+    }
+    this.lockService.acquireStack(targetId);
+    try {
+      return await this.auditService.wrap(
+        { userId, operationType: 'compose.down.all', targetId, targetName: target.name, detail: target.composeFilePath, cmTicket },
+        async (ctx) => {
+          const before = await this.listStatus(userId, targetId).catch(() => []);
+          const r = await this.execCompose(userId, targetId, 'down', STACK_TIMEOUT_MS);
+          if (r.code !== 0) throw new BadRequestException(`docker compose down ล้มเหลว: ${failMessage(r)}`);
+          const after = await this.listStatus(userId, targetId).catch(() => []);
+          ctx.setDetail(
+            `${target.composeFilePath}\nลบ service: ${before.map((b) => b.service).join(', ') || '(ไม่มี container)'}` +
+              (after.length ? `\nยังเหลือ: ${after.map((a) => a.service).join(', ')}` : ''),
+          );
+          return { removed: before.map((b) => b.service), remaining: after, output: failMessage({ ...r, code: 0 }) };
+        },
+      );
+    } finally {
+      this.lockService.releaseStack(targetId);
     }
   }
 }

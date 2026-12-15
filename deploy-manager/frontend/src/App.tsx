@@ -11,6 +11,8 @@ import LogFolderSettings from './components/LogFolderSettings';
 import ErrorLogsView from './components/ErrorLogsView';
 import AuditLogView from './components/AuditLogView';
 import SystemBackupView from './components/SystemBackupView';
+import ServiceControlView from './components/ServiceControlView';
+import ScriptRunnerView from './components/ScriptRunnerView';
 import type { LoginResponse } from './api/auth';
 import { logout, logView, refreshMe, ssoLogin } from './api/auth';
 import { centralLink, rememberTargetName } from './api/targets';
@@ -21,6 +23,8 @@ type View =
   | 'hosts'
   | 'ssh-key'
   | 'containers'
+  | 'services'
+  | 'scripts'
   | 'config-files'
   | 'images'
   | 'build'
@@ -86,13 +90,15 @@ function App() {
   const can = (v: View) => isAdmin || access.includes(v);
   // เมนู: [หน้า, ชื่อปุ่ม, คำอธิบายบนการ์ดหน้าแรก, เฉพาะ admin]
   const menu: [View, string, string, boolean][] = [
-    ['build', 'Build Image', 'สร้าง Docker image จาก build profile', false],
+    ['build', 'Build / Import', 'สร้าง Docker image จาก build profile หรือ import image สำเร็จรูป', false],
     ['terminal', 'Terminal View', 'ดูสถานะเครื่องปลายทางแบบอ่านอย่างเดียว', false],
     ['containers', 'Container Status', 'สถานะ container · up / down / restart · log', false],
+    ['services', 'Services', 'start / stop / restart service (systemd / pm2 / docker / script)', false],
+    ['scripts', 'Scripts', 'รัน script ที่ admin ตั้งไว้ · ดู log + ประวัติ', false],
     ['images', 'Docker Images', 'image บนเครื่องปลายทาง', false],
     ['error-logs', 'Error Logs', 'log ที่มี error จากโฟลเดอร์ที่ตั้งไว้', false],
     ['hosts', 'Hosts', 'เครื่องจาก Central Monitor · ตรวจ SSH / docker · เลือก compose', false],
-    ['ssh-key', 'My SSH Keys', 'key ของฉัน · เลือกใช้ key ของใครก็ได้ต่อเครื่อง', false],
+    ['ssh-key', 'My SSH Keys', 'key · SSH user · sudo ของฉันต่อเครื่อง · ทดสอบการเชื่อมต่อ', false],
     ['config-files', 'Config Files', 'compose / config ของแต่ละ service', true],
     ['log-folders', 'Log Folders', 'โฟลเดอร์ log ที่ให้ดูได้', true],
     ['audit-log', 'Audit Log', 'ใครทำอะไร เมื่อไร', true],
@@ -149,6 +155,8 @@ function App() {
       {view === 'terminal' && can('terminal') && <TerminalView />}
       {view === 'containers' && can('containers') && <ContainerStatusView />}
       {view === 'images' && can('images') && <DockerImageView />}
+      {view === 'services' && can('services') && <ServiceControlView isAdmin={isAdmin} />}
+      {view === 'scripts' && can('scripts') && <ScriptRunnerView isAdmin={isAdmin} />}
       {view === 'error-logs' && can('error-logs') && <ErrorLogsView />}
       {view === 'config-files' && can('config-files') && <ConfigFileSettings />}
       {view === 'log-folders' && can('log-folders') && <LogFolderSettings />}

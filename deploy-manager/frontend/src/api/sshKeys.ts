@@ -37,3 +37,23 @@ export function submitOwnKeyForTarget(
 export function deleteOwnKeyForTarget(targetId: number): Promise<{ deleted: boolean }> {
   return apiFetch(`/ssh-keys/me/${targetId}`, { method: 'DELETE' });
 }
+
+// SSH user + sudo ของเครื่องนี้ (ไม่ต้องวาง private key ใหม่)
+export function updateKeySettings(
+  targetId: number,
+  data: { remoteUser?: string; sudoMode?: SudoMode; sudoPassword?: string },
+): Promise<OwnSshKeySummary> {
+  return apiFetch(`/ssh-keys/me/${targetId}/settings`, { method: 'PATCH', body: JSON.stringify(data) });
+}
+
+export interface ConnectionTest {
+  ok: boolean;
+  target: string;
+  where: string;
+  steps: { step: 'key' | 'ssh' | 'sudo'; ok: boolean; message: string }[];
+}
+
+// ทดสอบการเชื่อมต่อ (SSH + sudo) ด้วย key / user / sudo ที่ใช้จริงกับเครื่องนี้
+export function testConnection(targetId: number): Promise<ConnectionTest> {
+  return apiFetch(`/ssh-keys/me/${targetId}/test`, { method: 'POST' });
+}

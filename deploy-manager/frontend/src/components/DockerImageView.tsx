@@ -7,6 +7,7 @@ interface Target {
   id: number;
   name: string;
   host: string;
+  composeFilePath?: string | null;
 }
 function formatCreatedAt(iso: string | null): string {
   if (!iso) return '-';
@@ -33,6 +34,12 @@ function DockerImageView() {
   }, [targetId]);
   async function refresh() {
     if (targetId === null) return;
+    // เครื่องที่ไม่มี docker compose: แสดงข้อความแทน error
+    if (!targets.find((t) => t.id === targetId)?.composeFilePath) {
+      setGroups([]);
+      setError('');
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -75,6 +82,11 @@ function DockerImageView() {
           {loading ? 'กำลังโหลด...' : 'รีเฟรช'}
         </button>
       </div>
+      {targetId !== null && !targets.find((t) => t.id === targetId)?.composeFilePath && (
+        <div className="dm-note" style={{ marginBottom: 12 }}>
+          เครื่องนี้ไม่ได้ตั้งค่า docker compose
+        </div>
+      )}
       {error && <div style={{ color: '#e5484d', marginBottom: 12 }}>{error}</div>}
       {groups.map((group) => (
         <div key={group.serviceName} style={{ border: '1px solid var(--line)', borderRadius: 6, padding: 16, marginBottom: 16 }}>

@@ -2,14 +2,16 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as sshpk from 'sshpk';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { SshExecError, SshExecService, SUDO_PROMPT } from '../terminal/ssh-exec.service';
 
-// user บนเครื่องปลายทาง (ชื่อแบบ Linux)
-const REMOTE_USER_RE = /^[a-z_][a-z0-9_.-]{0,31}\$?$/i;
+// user บนเครื่องปลายทาง: ตัวอักษร ตัวเลข . _ - @ (domain user เช่น user@CORP.LOCAL) ห้ามขึ้นต้นด้วย - (กันแทรก option ของ ssh)
+export const REMOTE_USER_RE = /^[A-Za-z0-9._@][A-Za-z0-9._@-]{0,63}\$?$/;
 function cleanRemoteUser(v?: string | null): string | null {
   const u = (v ?? '').trim();
   if (!u) return null;
-  if (!REMOTE_USER_RE.test(u)) throw new BadRequestException(`ชื่อ user บนเครื่องไม่ถูกต้อง: ${u}`);
+  if (!REMOTE_USER_RE.test(u)) throw new BadRequestException(`ชื่อ user บนเครื่องไม่ถูกต้อง: ${u} (ใช้ได้ A-Z a-z 0-9 . _ - @ และห้ามขึ้นต้นด้วย -)`);
   return u;
 }
 
@@ -48,6 +50,8 @@ function decrypt(payload: string): string {
 export class SshKeyService {
   constructor(
     private prisma: PrismaService,
+    private audit: AuditService,
+    private sshExec: SshExecService,
   ) {}
 
   // user ที่ใช้ login เครื่องปลายทาง: user ของ key ที่ใช้อยู่ (ใส่ตอนบันทึก key) > ของเครื่อง (Central / Hosts · key ของ Central)
@@ -119,6 +123,16 @@ export class SshKeyService {
     const fingerprint = parsedKey.fingerprint('sha256').toString();
     const encryptedPrivateKey = encrypt(privateKeyPem);
 
+    const changes = existing
+      ? this.describeChanges(existing, {
+          fingerprint,
+          remoteUser: ru,
+          sudoMode: mode,
+          sudoPasswordChanged: mode === 'password' && !!sudoPassword,
+        })
+      : [`key ${fingerprint}`, `ssh user: ${ru}`, `sudo mode: ${mode}`];
+    await this.logKeyChange(userId, targetId, existing ? 'sshkey.update' : 'sshkey.create', changes);
+
     return this.prisma.sshKey.upsert({
       where: { userId_targetId: { userId, targetId } },
       update: {
@@ -158,10 +172,107 @@ export class SshKeyService {
   }
 
   async deleteOwnKeyForTarget(userId: number, targetId: number) {
+    const existing = await this.prisma.sshKey.findUnique({ where: { userId_targetId: { userId, targetId } } });
     await this.prisma.sshKey
       .delete({ where: { userId_targetId: { userId, targetId } } })
       .catch(() => undefined);
+    if (existing) {
+      await this.logKeyChange(userId, targetId, 'sshkey.delete', [`key ${existing.fingerprint}`, `ssh user: ${existing.remoteUser ?? '-'}`]);
+    }
     return { deleted: true };
+  }
+
+  // แก้ SSH user / sudo ของเครื่องนี้โดยไม่ต้องวาง private key ใหม่ (รหัส sudo ของแต่ละเครื่องแยกกัน: (ผู้ใช้, เครื่อง))
+  async updateSettings(
+    userId: number,
+    targetId: number,
+    dto: { remoteUser?: string; sudoMode?: string; sudoPassword?: string },
+  ) {
+    const existing = await this.prisma.sshKey.findUnique({ where: { userId_targetId: { userId, targetId } } });
+    if (!existing) throw new NotFoundException('ยังไม่มี key ของคุณสำหรับเครื่องนี้ - ใส่ private key ก่อน');
+    const ru = dto.remoteUser !== undefined ? cleanRemoteUser(dto.remoteUser) : existing.remoteUser;
+    if (!ru) throw new BadRequestException('ต้องใส่ SSH user ของเครื่องนี้');
+    const mode = dto.sudoMode ?? existing.sudoMode;
+    if (!VALID_SUDO_MODES.includes(mode)) throw new BadRequestException(`Invalid sudoMode "${mode}"`);
+    let encryptedSudoPassword: string | null = null;
+    if (mode === 'password') {
+      if (dto.sudoPassword) encryptedSudoPassword = encrypt(dto.sudoPassword);
+      else if (existing.sudoMode === 'password' && existing.encryptedSudoPassword) encryptedSudoPassword = existing.encryptedSudoPassword;
+      else throw new BadRequestException('ต้องใส่รหัส sudo เมื่อเลือก mode password');
+    }
+    const changes = this.describeChanges(existing, {
+      fingerprint: existing.fingerprint,
+      remoteUser: ru,
+      sudoMode: mode,
+      sudoPasswordChanged: mode === 'password' && !!dto.sudoPassword,
+    });
+    const row = await this.prisma.sshKey.update({
+      where: { userId_targetId: { userId, targetId } },
+      data: { remoteUser: ru, sudoMode: mode, encryptedSudoPassword },
+      select: this.publicSelect(),
+    });
+    if (changes.length) await this.logKeyChange(userId, targetId, 'sshkey.update', changes);
+    return row;
+  }
+
+  // ปุ่ม "ทดสอบการเชื่อมต่อ (SSH + sudo)" : ใช้ key / user / sudo ที่จะใช้จริงกับเครื่องนี้
+  async testConnection(userId: number, targetId: number) {
+    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
+    if (!target) throw new NotFoundException('Target machine not found');
+    const steps: { step: string; ok: boolean; message: string }[] = [];
+    const username = await this.getRemoteUserForUserAndTarget(userId, targetId, target.sshUsername);
+    const where = `${username}@${target.host}:${target.port}`;
+    let privateKey: string;
+    try {
+      privateKey = await this.getDecryptedPrivateKeyForUserAndTarget(userId, targetId);
+    } catch (e) {
+      steps.push({ step: 'key', ok: false, message: e instanceof Error ? e.message : String(e) });
+      return { ok: false, target: target.name, where, steps };
+    }
+    const base = { host: target.host, port: target.port, username, privateKey, timeoutMs: 15000 };
+    try {
+      const r = await this.sshExec.exec({ ...base, command: 'id -un; hostname' });
+      const [who, host] = r.stdout.trim().split('\n');
+      steps.push({ step: 'ssh', ok: r.code === 0, message: r.code === 0 ? `login ได้ เป็น ${who} บน ${host}` : r.stderr.trim() || `exit ${r.code}` });
+    } catch (e) {
+      steps.push({ step: 'ssh', ok: false, message: e instanceof Error ? e.message : String(e) });
+      return { ok: false, target: target.name, where, steps };
+    }
+    const rec = await this.effectiveRecord(userId, targetId);
+    const mode = rec?.sudoMode ?? 'none';
+    if (mode === 'none') {
+      steps.push({ step: 'sudo', ok: true, message: 'ไม่ได้ใช้ sudo (mode none) - คำสั่งที่ต้องใช้ sudo จะถูกปฏิเสธ' });
+    } else {
+      const prefix = await this.getSudoPrefixForUserAndTarget(userId, targetId);
+      const pw = await this.getDecryptedSudoPasswordForUserAndTarget(userId, targetId);
+      try {
+        const r = await this.sshExec.exec({ ...base, command: `${prefix}id -un`, sudoPassword: pw ?? undefined });
+        const ok = r.code === 0 && r.stdout.trim().split('\n').pop() === 'root';
+        steps.push({ step: 'sudo', ok, message: ok ? `sudo ได้ (mode ${mode})` : r.stderr.trim() || r.stdout.trim() || `exit ${r.code}` });
+      } catch (e) {
+        steps.push({ step: 'sudo', ok: false, message: e instanceof SshExecError || e instanceof Error ? e.message : String(e) });
+      }
+    }
+    return { ok: steps.every((s) => s.ok), target: target.name, where, steps };
+  }
+
+  // รายการที่เปลี่ยน (ไม่บันทึกรหัสผ่าน)
+  private describeChanges(
+    before: { fingerprint: string; remoteUser: string | null; sudoMode: string },
+    after: { fingerprint: string; remoteUser: string; sudoMode: string; sudoPasswordChanged: boolean },
+  ): string[] {
+    const out: string[] = [];
+    if (before.fingerprint !== after.fingerprint) out.push(`key: ${before.fingerprint} -> ${after.fingerprint}`);
+    if ((before.remoteUser ?? '') !== after.remoteUser) out.push(`ssh user: ${before.remoteUser ?? '-'} -> ${after.remoteUser}`);
+    if (before.sudoMode !== after.sudoMode) out.push(`sudo mode: ${before.sudoMode} -> ${after.sudoMode}`);
+    if (after.sudoPasswordChanged) out.push('sudo password: เปลี่ยน');
+    return out;
+  }
+
+  private async logKeyChange(userId: number, targetId: number, op: string, changes: string[]) {
+    const target = await this.prisma.target.findUnique({ where: { id: targetId } });
+    const row = await this.audit.start({ userId, operationType: op, targetId, targetName: target?.name, detail: changes.join('\n') });
+    await this.audit.finish(row.id, 'success');
   }
 
   async listAllPublicKeys() {
@@ -217,7 +328,7 @@ export class SshKeyService {
     const record = await this.effectiveRecord(userId, targetId);
     if (!record) return '';
     if (record.sudoMode === 'nopasswd') return 'sudo -n ';
-    if (record.sudoMode === 'password') return 'sudo -S -p "" ';
+    if (record.sudoMode === 'password') return `sudo -S -p '${SUDO_PROMPT}' `;
     return '';
   }
 

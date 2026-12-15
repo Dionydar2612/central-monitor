@@ -1,0 +1,30 @@
+#!/bin/bash
+# fake sudo: mode from $HARN/sudo-$FAKE_USER : nopasswd | password:<pw> | requiretty | none | pam:<prompt>:<pw>
+H="$(cd "$(dirname "$0")/.." && pwd)"
+cfg="$(cat "$H/sudo-$FAKE_USER" 2>/dev/null || echo none)"
+nonint=0; stdin=0; prompt="[sudo] password for $FAKE_USER: "
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -n) nonint=1; shift;;
+    -S) stdin=1; shift;;
+    -p) prompt="$2"; shift 2;;
+    --) shift; break;;
+    -*) shift;;
+    *) break;;
+  esac
+done
+case "$cfg" in
+  none) echo "$FAKE_USER is not in the sudoers file.  This incident will be reported." >&2; exit 1;;
+  requiretty) echo "sudo: sorry, you must have a tty to run sudo" >&2; exit 1;;
+  nopasswd) exec "$@";;
+esac
+pw="${cfg#password:}"
+if [[ "$cfg" == pam:* ]]; then rest="${cfg#pam:}"; prompt="${rest%%|*}"; pw="${rest#*|}"; fi
+if [ $nonint = 1 ]; then echo "sudo: a password is required" >&2; exit 1; fi
+for i in 1 2 3; do
+  printf '%s' "$prompt" >&2
+  IFS= read -r got || { echo; echo "sudo: no password was provided" >&2; exit 1; }
+  if [ "$got" = "$pw" ]; then exec "$@"; fi
+  echo "Sorry, try again." >&2
+done
+echo "sudo: 3 incorrect password attempts" >&2; exit 1

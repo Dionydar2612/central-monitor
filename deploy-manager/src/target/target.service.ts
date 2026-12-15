@@ -1,4 +1,5 @@
 import { BadGatewayException, Injectable, NotFoundException } from '@nestjs/common';
+import { AuditService } from '../audit/audit.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SshKeyService } from '../ssh-key/ssh-key.service';
 import { SshExecService } from '../terminal/ssh-exec.service';
@@ -43,21 +44,38 @@ export class TargetService {
     private prisma: PrismaService,
     private sshKeyService: SshKeyService,
     private sshExec: SshExecService,
+    private audit: AuditService,
   ) {}
 
-  create(data: {
-    name: string;
-    host: string;
-    port?: number;
-    sshUsername: string;
-    composeFilePath?: string;
-  }) {
-    return this.prisma.target.create({
-      data: { ...data, port: data.port ?? 22 },
-    });
+  private static FIELDS = ['name', 'host', 'port', 'sshUsername', 'composeFilePath'] as const;
+
+  // audit: เฉพาะ field ที่เปลี่ยน (เดิม -> ใหม่)
+  private diff(before: Record<string, unknown> | null, after: Record<string, unknown>) {
+    const show = (v: unknown) => (v === null || v === undefined || v === '' ? '-' : String(v));
+    return TargetService.FIELDS.filter((k) => k in after && (!before || show(before[k]) !== show(after[k])))
+      .map((k) => (before ? `${k}: ${show(before[k])} -> ${show(after[k])}` : `${k}: ${show(after[k])}`))
+      .join('\n');
   }
 
-  update(
+  create(
+    userId: number,
+    data: {
+      name: string;
+      host: string;
+      port?: number;
+      sshUsername: string;
+      composeFilePath?: string;
+    },
+  ) {
+    const d = { ...data, port: data.port ?? 22 };
+    return this.audit.wrap(
+      { userId, operationType: 'target.create', targetName: d.name, detail: this.diff(null, d) },
+      () => this.prisma.target.create({ data: d }),
+    );
+  }
+
+  async update(
+    userId: number,
     id: number,
     data: Partial<{
       name: string;
@@ -67,7 +85,13 @@ export class TargetService {
       composeFilePath: string;
     }>,
   ) {
-    return this.prisma.target.update({ where: { id }, data });
+    const before = await this.prisma.target.findUnique({ where: { id } });
+    if (!before) throw new NotFoundException('Target machine not found');
+    const changes = this.diff(before as unknown as Record<string, unknown>, data);
+    return this.audit.wrap(
+      { userId, operationType: 'target.update', targetId: id, targetName: before.name, detail: changes || '(ไม่มีการเปลี่ยนแปลง)' },
+      () => this.prisma.target.update({ where: { id }, data }),
+    );
   }
 
   // รายการเครื่อง + ซิงก์จาก Central ถ้าเกิน 1 นาทีแล้ว
@@ -82,16 +106,30 @@ export class TargetService {
     const rows = Array.isArray(machines) ? all.filter((t) => machines.includes(t.name)) : all;
     const names = this.state.names;
     const mine = userId ? await this.sshKeyService.summaryForUser(userId, rows).catch(() => ({}) as Record<number, never>) : {};
+    // หน้า Hosts: เครื่องนี้มี compose / service / script กี่รายการ
+    const counts = await this.prisma.target.findMany({
+      where: { id: { in: rows.map((t) => t.id) } },
+      select: { id: true, _count: { select: { managedServices: true, scripts: true } } },
+    });
+    const count = new Map(counts.map((c) => [c.id, c._count]));
     return rows.map((t) => ({
       ...t,
+      hasCompose: !!t.composeFilePath,
+      serviceCount: count.get(t.id)?.managedServices ?? 0,
+      scriptCount: count.get(t.id)?.scripts ?? 0,
       inCentral: t.source === 'central' && names ? names.includes(t.name) : null,
       centralGroup: this.central.get(t.name)?.group ?? null,
       myAccess: (mine as Record<number, unknown>)[t.id] ?? null,
     }));
   }
 
-  remove(id: number) {
-    return this.prisma.target.delete({ where: { id } });
+  async remove(userId: number, id: number) {
+    const t = await this.prisma.target.findUnique({ where: { id } });
+    if (!t) throw new NotFoundException('Target machine not found');
+    return this.audit.wrap(
+      { userId, operationType: 'target.delete', targetId: id, targetName: t.name, detail: this.diff(null, t as unknown as Record<string, unknown>) },
+      () => this.prisma.target.delete({ where: { id } }),
+    );
   }
 
   /* ---------- ซิงก์เครื่องจาก Central Monitor ---------- */

@@ -7,7 +7,7 @@ import { UpdateFileContentDto } from './dto/update-file-content.dto';
 import { ServiceConfigService } from './service-config.service';
 import { Page } from '../auth/decorators/page.decorator';
 
-@Page('config-files', 'containers')
+@Page('config-files', 'containers', 'services', 'scripts')
 @Controller('service-configs')
 export class ServiceConfigController {
   constructor(private serviceConfigService: ServiceConfigService) {}
@@ -26,28 +26,31 @@ export class ServiceConfigController {
   }
 
   @Get(':targetId/:serviceName')
-  get(@Param('targetId') targetId: string, @Param('serviceName') serviceName: string) {
-    return this.serviceConfigService.get(Number(targetId), serviceName);
+  async get(@Param('targetId') targetId: string, @Param('serviceName') serviceName: string) {
+    // ยังไม่มีไฟล์ = รายการว่าง (เดิมตอบ body ว่างที่หน้าเว็บอ่านไม่ได้)
+    return (await this.serviceConfigService.get(Number(targetId), serviceName)) ?? { id: 0, targetId: Number(targetId), serviceName, files: [] };
   }
 
   @Page('config-files')
   @Post(':targetId/:serviceName/files')
   addFile(
+    @CurrentUser() user: any,
     @Param('targetId') targetId: string,
     @Param('serviceName') serviceName: string,
     @Body() dto: AddConfigFileDto,
   ) {
-    return this.serviceConfigService.addFile(Number(targetId), serviceName, dto.label, dto.filePath);
+    return this.serviceConfigService.addFile(Number(targetId), serviceName, dto.label, dto.filePath, user.sub);
   }
 
   @Page('config-files')
   @Delete(':targetId/:serviceName/files/:label')
   removeFile(
+    @CurrentUser() user: any,
     @Param('targetId') targetId: string,
     @Param('serviceName') serviceName: string,
     @Param('label') label: string,
   ) {
-    return this.serviceConfigService.removeFile(Number(targetId), serviceName, label);
+    return this.serviceConfigService.removeFile(Number(targetId), serviceName, label, user.sub);
   }
 
   @Get(':targetId/:serviceName/files/:label/content')
