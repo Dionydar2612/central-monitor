@@ -1468,3 +1468,88 @@ class DeployManagerHandover(unittest.TestCase):
         for v in ("'services'", "'scripts'", "ServiceControlView", "ScriptRunnerView"):
             self.assertIn(v, ui)
         self.assertIn("test-harness", self._read(".dockerignore"))
+
+
+@unittest.skipUnless(HAVE, "ต้องมี flask + pyyaml + ruamel.yaml")
+class NodeExporterTest(unittest.TestCase):
+    """ปุ่ม "ทดสอบ node_exporter" (Settings > Prometheus / node_exporter): ต่อได้ไหม · path · เป็น node_exporter จริงไหม · CPU / Memory / Disk"""
+    METRICS = (
+        '# HELP node_cpu_seconds_total x\n'
+        'node_cpu_seconds_total{cpu="0",mode="idle"} 10\nnode_cpu_seconds_total{cpu="1",mode="idle"} 10\n'
+        'node_memory_MemTotal_bytes 8.589934592e+09\nnode_memory_MemAvailable_bytes 4.294967296e+09\n'
+        'node_filesystem_size_bytes{device="/dev/sda1",fstype="ext4",mountpoint="/"} 1.073741824e+11\n'
+        'node_filesystem_avail_bytes{device="/dev/sda1",fstype="ext4",mountpoint="/"} 2.68435456e+10\n'
+        'node_filesystem_size_bytes{device="tmpfs",fstype="tmpfs",mountpoint="/run"} 1e+08\n'
+        'node_load1 0.5\nnode_exporter_build_info{version="1.8.2"} 1\n'
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        import threading
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        for k, v in (("CENTRAL_SECRET_KEY", "test"), ("OPENSEARCH_ADMIN_PASSWORD", "test"), ("CENTRAL_AUTH_PASSWORD", "rootpass")):
+            os.environ.setdefault(k, v)
+        sys.path.insert(0, os.path.join(ROOT, "web_dashboard", "backend"))
+        body = {"/metrics": cls.METRICS, "/other": "foo_metric 1\n", "/partial": 'node_load1 1\nnode_cpu_seconds_total{cpu="0",mode="idle"} 1\n'}
+
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                b = body.get(self.path)
+                self.send_response(200 if b else 404)
+                self.end_headers()
+                self.wfile.write((b or "not found").encode())
+
+            def log_message(self, *a):
+                pass
+
+        cls.srv = HTTPServer(("127.0.0.1", 0), H)
+        cls.port = cls.srv.server_address[1]
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+
+    def run_test(self, **prom):
+        import node_exporter_test
+        return node_exporter_test.run("127.0.0.1", {"instance": f"127.0.0.1:{self.port}", **prom})
+
+    def test_ok_summary(self):
+        r = self.run_test()
+        self.assertTrue(r["ok"], r)
+        s = r["summary"]
+        self.assertEqual((s["cpu"], s["memory"], s["memory_used_pct"], s["version"]), (2, "8.0 GB", 50.0, "1.8.2"))
+        self.assertEqual(s["disks"], [{"mount": "/", "size": "100.0 GB", "used_pct": 75.0}])   # ไม่นับ tmpfs
+        self.assertEqual([x["step"] for x in r["steps"]], ["connect", "http", "metrics"])
+        self.assertIn("CPU 2 core", r["steps"][2]["message"])
+
+    def test_problems(self):
+        r = self.run_test(metrics_path="/nope")
+        self.assertFalse(r["ok"])
+        self.assertIn("404", r["steps"][-1]["message"])
+        self.assertIn("path", r["steps"][-1]["message"])
+        r = self.run_test(metrics_path="/other")
+        self.assertIn("ไม่ใช่ node_exporter", r["steps"][-1]["message"])
+        r = self.run_test(metrics_path="/partial")
+        self.assertFalse(r["ok"])
+        self.assertIn("ไม่พบ Memory, Disk", r["steps"][-1]["message"])
+        import socket
+        s = socket.socket(); s.bind(("127.0.0.1", 0)); closed = s.getsockname()[1]; s.close()
+        import node_exporter_test
+        r = node_exporter_test.run("127.0.0.1", {"instance": f"127.0.0.1:{closed}"})
+        self.assertEqual(r["steps"][0]["step"], "connect")
+        self.assertIn(f"พอร์ต {closed} ปิด", r["steps"][0]["message"])
+        r = node_exporter_test.run("127.0.0.1", {"instance": "bad host:x"})
+        self.assertEqual(r["steps"][0]["step"], "config")
+
+    def test_endpoint_same_as_prometheus(self):
+        import targets_service
+        self.assertEqual(targets_service.prom_endpoint("10.0.0.5", {}), ("10.0.0.5:9100", "http", "/metrics"))
+        self.assertEqual(targets_service.prom_endpoint("x", {"instance": "https://web.com/node"}), ("web.com:443", "https", "/node"))
+        import node_exporter_test
+        r = node_exporter_test.run("127.0.0.1", {"instance": f"http://127.0.0.1:{self.port}/metrics"})
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(r["url"], f"http://127.0.0.1:{self.port}/metrics")
+        src = open(os.path.join(ROOT, "web_dashboard", "frontend", "settings.html"), encoding="utf-8").read()
+        self.assertIn('id="p_test"', src)
+        self.assertIn("node-exporter-test", open(os.path.join(ROOT, "web_dashboard", "backend", "api.py"), encoding="utf-8").read())

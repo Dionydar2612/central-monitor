@@ -434,6 +434,7 @@ function openForm(t) {
     $("f_inst").value = t ? (t.prometheus.instance || "") : "";
     $("f_scheme").value = t && t.prometheus ? (t.prometheus.scheme || "http") : "http";
     $("f_mpath").value = t && t.prometheus ? (t.prometheus.metrics_path || "") : "";
+    say("p_msg", ""); $("p_res").hidden = true; $("p_res").textContent = "";
     }
     /* ชื่อเรียกที่เคยตั้งไว้ (ทุกเครื่อง) ให้เลือกซ้ำได้ ชื่อใหม่พิมพ์เองได้ */
     const dlb = $("logLabels");
@@ -633,6 +634,30 @@ async function scanCert() {
             : `Thumbprint ${d.thumbprint} — ตรวจให้ตรงกับที่ setup-cm-monitor.bat แสดง`, old && old !== d.thumbprint ? "bad" : "ok");
     } catch (e) { if (e.message !== "auth") say("w_msg", "อ่านไม่ได้: " + (e.fields ? Object.values(e.fields).join(" · ") : e.message), "bad"); }
     finally { b.disabled = false; }
+}
+
+/* ทดสอบ node_exporter ด้วยค่าที่กรอก (ยังไม่ต้องบันทึก): ต่อได้ไหม · เป็น node_exporter จริงไหม · CPU / Memory / Disk · Prometheus */
+async function testNodeExporter() {
+    const b = $("p_test"), res = $("p_res");
+    b.disabled = true; res.hidden = true; res.textContent = "";
+    say("p_msg", "กำลังทดสอบ...", "");
+    try {
+        const d = await api("POST", "/api/targets/node-exporter-test", {
+            host: $("f_host").value.trim(), name: S.editing || "",
+            prometheus: { job: $("f_job").value.trim(), instance: $("f_inst").value.trim(),
+                          scheme: $("f_scheme").value, metrics_path: $("f_mpath").value.trim() }
+        });
+        say("p_msg", d.ok ? `✓ ใช้งานได้ · ${d.url}` : `✗ มีปัญหา${d.url ? " · " + d.url : ""}`, d.ok ? "ok" : "bad");
+        for (const st of d.steps || []) {
+            const li = document.createElement("li");
+            li.className = st.ok ? "ok" : "bad";
+            li.textContent = `${st.ok ? "✓" : "✗"} ${st.message}`;
+            res.appendChild(li);
+        }
+        res.hidden = !res.children.length;
+    } catch (e) {
+        if (e.message !== "auth") say("p_msg", "✗ " + (e.data && (e.data.error || (e.data.steps && e.data.steps[0] && e.data.steps[0].message)) || e.message), "bad");
+    } finally { b.disabled = false; }
 }
 
 async function testWinrm() {
@@ -1202,6 +1227,7 @@ document.addEventListener("DOMContentLoaded", () => {
     $("ag_mode").onchange = () => { agentMode(); agentReady(); };
     $("w_scan").onclick = scanCert;
     $("w_test").onclick = testWinrm;
+    $("p_test").onclick = testNodeExporter;
     $("w_download").onclick = downloadSetup;
     $("wi_go").onclick = installWin;
     $("w_acct").onchange = acctToggle;

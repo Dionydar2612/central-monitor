@@ -1,3 +1,9 @@
+# เพิ่มเติม (15 ธ.ค. 2026): ปุ่ม "ทดสอบ node_exporter" ใน Settings > เครื่อง
+- ตรวจ ต่อพอร์ตได้ไหม · HTTP / path / TLS · เป็น node_exporter จริงไหม + CPU / Memory / Disk ที่อ่านได้ · Prometheus scrape ได้ไหม (เครื่องที่บันทึกแล้ว)
+- ใช้ค่าที่กรอกในฟอร์มได้ทันทีไม่ต้องบันทึก · คู่มือ docs/MONITORING-TH.md
+
+---
+
 # เพิ่มเติม (15 ธ.ค. 2026): Deploy Manager ตามเอกสารส่งมอบ v1.1 - v1.7
 - เมนูใหม่ Services (start / stop / restart ตามคำสั่งที่ admin ตั้ง) และ Scripts (รัน script แบบ job + log + ประวัติ) · Config ไฟล์ของ service / script
 - Audit Log: การแก้ไฟล์มี path / backup / ขนาด / sha256 · backup ไม่สำเร็จไม่เขียนทับ · กรอง / แบ่งหน้า / Export CSV

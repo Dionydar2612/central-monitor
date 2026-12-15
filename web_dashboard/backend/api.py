@@ -64,6 +64,7 @@ logic จริงแยกอยู่ในโมดูลของตัว�
     POST /api/targets/host-key    สแกน SSH host key ของ host:port (ยังไม่เก็บ)
     POST /api/targets/winrm-cert  อ่าน thumbprint ใบรับรอง WinRM ของเครื่อง Windows (ยังไม่เก็บ)
     POST /api/targets/winrm-test  ทดสอบเชื่อมต่อ Windows (WinRM -> JEA) ด้วยค่าที่กรอกในฟอร์ม
+    POST /api/targets/node-exporter-test  ทดสอบ node_exporter (ต่อได้ไหม · เป็น node_exporter จริงไหม · CPU / Memory / Disk · Prometheus)
     GET  /api/targets/windows-setup.zip?central=<IP>[&name=]  ชุดติดตั้งบนเครื่อง Windows (.bat) พร้อมค่าตั้ง (+ รหัสของเครื่อง)
     POST /api/targets/<name>/winrm-install  ติดตั้งให้เครื่อง Windows จากหน้าเว็บ (บัญชี admin ใช้ครั้งเดียว ไม่เก็บ)
     GET  /api/targets/<name>/winrm-install  สถานะการติดตั้ง / ถอน (หน้าเว็บถามทุก ~3 วินาที)
@@ -202,7 +203,7 @@ _SERVICES_PATH = re.compile(r"^/api/targets/[^/]+/services$")
 # Task Scheduler: อาร์กิวเมนต์ของคำสั่งอาจมีข้อมูลลับ -> operator ขึ้นไป
 _WIN_TASKS_PATH = re.compile(r"^/api/host/[^/]+/win-tasks$")
 _NETSEC_REFRESH = re.compile(r"^/api/netsec/[^/]+/refresh$")
-_TARGET_PATH = re.compile(r"^/api/targets/(?!host-key$|winrm-cert$|winrm-test$|windows-setup\.zip$)[^/]+$")
+_TARGET_PATH = re.compile(r"^/api/targets/(?!host-key$|winrm-cert$|winrm-test$|node-exporter-test$|windows-setup\.zip$)[^/]+$")
 
 
 # ============================================================
@@ -361,6 +362,7 @@ _AUDIT_RULES = [
     ("POST", re.compile(r"^/api/targets/host-key$"), "target.scan_host_key", ("host", "port")),
     ("POST", re.compile(r"^/api/targets/winrm-cert$"), "target.scan_winrm_cert", ("host", "port")),
     ("POST", re.compile(r"^/api/targets/winrm-test$"), "target.test_winrm", ("host", "port", "user", "name")),
+    ("POST", re.compile(r"^/api/targets/node-exporter-test$"), "target.test_node_exporter", ("host", "name")),
     ("GET", re.compile(r"^/api/targets/windows-setup\.zip$"), "target.windows_setup_download", ()),
     ("POST", re.compile(r"^/api/targets/(?P<t>[^/]+)/winrm-install$"), "target.windows_install", ("admin_user", "admin_port", "central", "mode")),
     ("POST", re.compile(r"^/api/targets/(?P<t>[^/]+)/winrm-uninstall$"), "target.windows_uninstall", ("admin_user", "admin_port", "delete_target")),
@@ -1858,6 +1860,21 @@ def targets_winrm_test():
     except (OSError, ValueError) as e:
         return jsonify({"ok": False, "error": f"ติดต่อ central-puller ไม่ได้: {e}"}), 502
     return jsonify(data), (200 if status == 200 else 502)
+
+
+@app.post("/api/targets/node-exporter-test")
+def targets_node_exporter_test():
+    """ทดสอบ node_exporter ด้วยค่าที่กรอกในฟอร์ม (ยังไม่ต้องบันทึก) · name ของเครื่องที่บันทึกแล้ว = ดูสถานะใน Prometheus ด้วย"""
+    import node_exporter_test
+    body = _json_body() or {}
+    host = str(body.get("host") or "").strip()
+    prom = body.get("prometheus") if isinstance(body.get("prometheus"), dict) else {}
+    if not prom.get("instance") and not targets_service._valid_host(host):
+        return jsonify({"ok": False, "steps": [{"step": "config", "ok": False, "message": "ใส่ Host หรือช่อง node_exporter ก่อน"}]}), 400
+    name = str(body.get("name") or "").strip()
+    saved = bool(name) and any(t.get("name") == name for t in targets_service.list_targets())
+    job = str(prom.get("job") or "").strip() or (f"{name}-node" if name else "")
+    return jsonify(node_exporter_test.run(host, prom, job=job, saved=saved))
 
 
 @app.get("/api/targets/windows-setup.zip")

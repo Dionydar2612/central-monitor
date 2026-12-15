@@ -158,7 +158,7 @@
 </div></div>
 <div class="fsec"><div class="fsec-h">Prometheus / node_exporter (CPU · Memory · Disk)</div><div class="st-grid">
 <div class="st-f ssh-only" data-f="prometheus.instance"><label for="f_inst">node_exporter (host:port)</label><input id="f_inst" autocomplete="off" placeholder="(อัตโนมัติ: host:9100) หรือ https://web.com/metrics"><div class="st-err"></div></div><div class="st-f ssh-only" data-f="prometheus.scheme"><label for="f_scheme">node_exporter scheme</label><select id="f_scheme"><option value="http">http</option><option value="https">https</option></select><div class="st-err"></div></div><div class="st-f ssh-only" data-f="prometheus.metrics_path"><label for="f_mpath">metrics path</label><input id="f_mpath" autocomplete="off" placeholder="/metrics"><div class="st-err"></div></div><div class="st-f ssh-only" data-f="prometheus.job"><label for="f_job">Prometheus job</label><input id="f_job" autocomplete="off" placeholder="(อัตโนมัติ: ชื่อเครื่อง-node)"><div class="st-err"></div></div>
-</div></div>
+</div><div class="ssh-only ne-test"><button class="st-btn sm" id="p_test" type="button">ทดสอบ node_exporter</button> <span id="p_msg" class="st-msg" role="status"></span><ul id="p_res" class="ne-res" hidden></ul></div></div>
 <div class="fsec">
 <div class="st-h3">SSH host key</div>
 <div class="st-box" id="hkBox">

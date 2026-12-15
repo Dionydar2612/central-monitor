@@ -12,6 +12,12 @@ log / journal / สถานะ  <── puller ผ่าน SSH (user central-p
                       <── blackbox_exporter ping (ICMP) ทุก 15 วินาที (job ping)
 ```
 
+**ทดสอบ node_exporter** (Settings > เครื่อง > Prometheus / node_exporter): ใช้ค่าที่กรอกได้เลยไม่ต้องบันทึก ตรวจจาก central-api (network เดียวกับ Prometheus)
+1. ต่อ host:port ได้ไหม (หาชื่อไม่เจอ / พอร์ตปิด = node_exporter ไม่ได้รัน / timeout = firewall)
+2. HTTP ตอบไหม (404 = metrics path ผิด · ใบรับรอง HTTPS ไม่ผ่าน · TLS ผิดพอร์ต)
+3. เป็น node_exporter จริงไหม + สรุป CPU (core) · Memory · Disk ที่อ่านได้ และรุ่น node_exporter (ขาดตัวไหน = collector ถูกปิด)
+4. เครื่องที่บันทึกแล้ว: Prometheus scrape ได้ไหม + error ล่าสุดของ Prometheus
+
 ## 2. เกณฑ์และการแจ้งเตือน
 
 | เกณฑ์ (warning / error) | ค่าเริ่มต้น |

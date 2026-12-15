@@ -623,6 +623,29 @@ def winrm_prometheus_entry(web, environment):
                        "__metrics_path__": f"/win/{web['name']}"}}
 
 
+def prom_endpoint(host, prom):
+    """ค่าในช่อง Prometheus / node_exporter -> (instance, scheme, metrics_path) แบบเดียวกับที่ Prometheus ใช้
+    ใส่ URL เต็มได้ เช่น https://web.com/metrics -> instance web.com:443, scheme https, path /metrics
+    ว่าง -> host:9100 (ไม่ตรวจความถูกต้อง: ผู้เรียกตรวจด้วย INSTANCE_RE)"""
+    prom = prom if isinstance(prom, dict) else {}
+    instance = _text(prom, "instance")
+    scheme = (_text(prom, "scheme") or "http").lower()
+    metrics_path = _text(prom, "metrics_path") or "/metrics"
+    if instance.lower().startswith(("http://", "https://")):
+        try:
+            u = urllib.parse.urlsplit(instance)
+            scheme = u.scheme.lower()
+            metrics_path = u.path if u.path not in ("", "/") else "/metrics"
+            h = u.hostname or ""
+            port = u.port or (443 if scheme == "https" else 80)
+            instance = f"[{h}]:{port}" if ":" in h else f"{h}:{port}"
+        except ValueError:
+            pass        # ปล่อยให้ INSTANCE_RE แจ้ง error
+    if not instance and _valid_host(host):
+        instance = f"[{host}]:9100" if ":" in host else f"{host}:9100"
+    return instance, scheme, metrics_path
+
+
 def validate_target(data, existing_names, editing=None):
     """ตรวจ + จัดรูปข้อมูล target หนึ่งเครื่อง  คืน dict ที่พร้อมเขียนลง yaml
     ผิด -> raise ValidationError พร้อมข้อความรายช่อง"""
@@ -657,22 +680,7 @@ def validate_target(data, existing_names, editing=None):
     if not JOB_RE.match(job):
         errors["prometheus.job"] = "ใช้ A-Z a-z 0-9 _ . - เท่านั้น"
 
-    instance = _text(prom, "instance")
-    scheme = (_text(prom, "scheme") or "http").lower()
-    metrics_path = _text(prom, "metrics_path") or "/metrics"
-    # ใส่ URL เต็มได้ เช่น https://web.com/metrics -> instance web.com:443, scheme https, path /metrics
-    if instance.lower().startswith(("http://", "https://")):
-        try:
-            u = urllib.parse.urlsplit(instance)
-            scheme = u.scheme.lower()
-            metrics_path = u.path if u.path not in ("", "/") else "/metrics"
-            h = u.hostname or ""
-            port = u.port or (443 if scheme == "https" else 80)
-            instance = f"[{h}]:{port}" if ":" in h else f"{h}:{port}"
-        except ValueError:
-            pass        # ปล่อยให้ INSTANCE_RE แจ้ง error
-    if not instance and _valid_host(host):
-        instance = f"[{host}]:9100" if ":" in host else f"{host}:9100"
+    instance, scheme, metrics_path = prom_endpoint(host, prom)
     if not INSTANCE_RE.match(instance) or int(instance.rsplit(":", 1)[1]) > 65535:
         errors["prometheus.instance"] = "ใส่ host:port เช่น 10.0.10.11:9100 หรือ URL เช่น https://web.com/metrics"
     if scheme not in ("http", "https"):
