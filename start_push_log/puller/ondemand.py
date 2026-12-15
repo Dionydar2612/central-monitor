@@ -41,7 +41,7 @@ import os
 import re
 import shlex
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
@@ -294,6 +294,56 @@ def check_logs(target):
     return {"logs": parse_log_check(logs, run_ssh(target, log_check_command(logs)))}
 
 
+BROWSE_DEFAULT = "/var/log"
+BROWSE_MAX = 1000
+
+
+def browse_command(path):
+    """รายการใน 1 โฟลเดอร์ (ไม่ลงโฟลเดอร์ย่อย ไม่เปิดไฟล์) ด้วยสิทธิ์ของ user ที่ central ใช้ SSH
+    แต่ละบรรทัด: r|n <tab> ชนิด (d/f/l) <tab> ขนาด <tab> mtime <tab> ชื่อ   (r = user นี้อ่านได้)"""
+    q = shlex.quote(path)
+    return (f"cd -- {q} 2>/dev/null || {{ echo __NODIR__; exit 0; }}; pwd -P; "
+            "find . -mindepth 1 -maxdepth 1 ! -name '.*' "
+            r"\( \( -readable -printf 'r\t%Y\t%s\t%T@\t%f\n' \) -o -printf 'n\t%Y\t%s\t%T@\t%f\n' \) "
+            f"2>/dev/null | head -n {BROWSE_MAX}")
+
+
+def parse_browse(path, out):
+    lines = out.splitlines()
+    if not lines or lines[0].strip() == "__NODIR__":
+        raise ValueError(f"ไม่พบโฟลเดอร์ {path} หรือ user ที่ central ใช้ SSH ไม่มีสิทธิ์เข้า")
+    real = lines[0].strip() or path
+    dirs, files = [], []
+    for line in lines[1:]:
+        parts = line.split("\t", 4)
+        if len(parts) != 5:
+            continue
+        rd, kind, size, mtime, fname = parts
+        full = (real.rstrip("/") + "/" + fname) if real != "/" else "/" + fname
+        if kind == "d":
+            dirs.append({"name": fname, "path": full, "readable": rd == "r"})
+        elif kind == "f":
+            try:
+                ts = datetime.fromtimestamp(float(mtime), timezone.utc).isoformat()
+            except ValueError:
+                ts = None
+            files.append({"name": fname, "path": full, "size": int(size) if size.isdigit() else None, "modified": ts,
+                          "readable": rd == "r", "log": bool(re.search(r"log|\.txt$|\.out$", fname, re.I))})
+    dirs.sort(key=lambda x: x["name"].lower())
+    files.sort(key=lambda x: x["name"].lower())
+    parent = real.rsplit("/", 1)[0] or "/" if real != "/" else None
+    return {"os": "linux", "sep": "/", "path": real, "parent": parent, "dirs": dirs, "files": files,
+            "truncated": len(lines) - 1 >= BROWSE_MAX}
+
+
+def browse_dir(target, path):
+    """Settings > Log > เลือกไฟล์ (เครื่อง Linux ผ่าน SSH) · ว่าง = /var/log"""
+    path = str(path or "").strip() or BROWSE_DEFAULT
+    if not path.startswith("/") or len(path) > 400 or any(c in path for c in "\n\r\0") or "/../" in path + "/":
+        raise ValueError("path ต้องเป็น absolute path เช่น /var/log")
+    return parse_browse(path, run_ssh(target, browse_command(path)))
+
+
 def _num(params, key):
     try:
         value = params.get(key, [""])[0]
@@ -316,7 +366,7 @@ class _Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
 
         if url.path not in ("/info-logs", "/processes", "/rule-preview", "/log-check", "/winrm-cert", "/winrm-install-status",
-                            "/winrm-status", "/win-services", "/win-tasks", "/win-programs"):
+                            "/winrm-status", "/win-services", "/win-tasks", "/win-programs", "/browse"):
             return self._send(404, {"error": "not found"})
 
         if TOKEN and not hmac.compare_digest(self.headers.get("X-Central-Token", ""), TOKEN):
@@ -348,11 +398,22 @@ class _Handler(BaseHTTPRequestHandler):
         if not target:
             return self._send(404, {"error": "unknown target"})
         if str(target.get("type") or "ssh") == "agent":
+            if url.path == "/browse":
+                return self._send(400, {"error": f"{name} เป็นเครื่อง cm-agent: central เปิดดูโฟลเดอร์บนเครื่องไม่ได้ - พิมพ์ path เอง"})
             return self._send(400, {"error": f"{name} เป็นเครื่อง Windows แบบ cm-agent (ข้อมูลส่งเข้ามาเอง ดูสดจากเครื่องไม่ได้)"})
         if str(target.get("type") or "ssh") == "winrm":
             return self._windows(url.path, target, params)
         if url.path.startswith("/win-"):
             return self._send(400, {"error": f"{name} ไม่ใช่เครื่อง Windows"})
+
+        if url.path == "/browse":
+            try:
+                return self._send(200, browse_dir(target, params.get("path", [""])[0]))
+            except ValueError as e:
+                return self._send(400, {"error": str(e)})
+            except Exception as e:
+                print(f"[ONDEMAND] browse target={name} error={e}")
+                return self._send(502, {"error": f"SSH {name}: {e}"})
 
         if url.path == "/log-check":
             try:
@@ -396,6 +457,8 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, windows_ondemand.win_tasks(target, params.get("ms", [""])[0] in ("1", "true")))
             if path == "/win-programs":
                 return self._send(200, windows_ondemand.win_programs(target))
+            if path == "/browse":
+                return self._send(200, windows_ondemand.browse(target, params.get("path", [""])[0]))
             try:
                 lines = int(params.get("lines", [DEFAULT_LINES])[0])
             except ValueError:

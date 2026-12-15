@@ -364,6 +364,15 @@ journal log: path = <code>journal</code> (ทั้งเครื่อง) ห
 </section>
 <datalist id="groupList"></datalist>
 </div>
+<!-- เลือกไฟล์ log บนเครื่อง (แท็บ Log): Linux ผ่าน SSH · Windows ผ่าน WinRM -->
+<div class="an-modal" id="lbBrowse" hidden>
+<div class="an-modal-box card lb-box" role="dialog" aria-modal="true" aria-labelledby="lbTitle">
+<div class="lb-top"><h2 id="lbTitle">เลือกไฟล์ log</h2><button type="button" class="st-btn sm" id="lbClose">ปิด</button></div>
+<div class="lb-bar"><code id="lbPath"></code><button type="button" class="st-btn sm" id="lbAll" hidden></button></div>
+<div class="st-msg bad" id="lbMsg" hidden></div>
+<div class="an-files" id="lbFiles"></div>
+</div>
+</div>
 <script src="/badges.js"></script>
 <script src="/popup.js"></script>
 <script src="/settings.js"></script>

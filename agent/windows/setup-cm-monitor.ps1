@@ -39,7 +39,7 @@ $ModDir    = Join-Path $env:ProgramFiles 'WindowsPowerShell\Modules\CentralMonit
 $RuleName  = 'CentralMonitor-WinRM-HTTPS'
 $ManiPath  = Join-Path $DataDir 'manifest.json'
 $CredPath  = Join-Path $DataDir 'cm-monitor-credential.txt'
-$Version   = '1.1.6'
+$Version   = '1.1.7'
 
 # Source of CentralMonitor.Native.<version>.dll, compiled ON THIS MACHINE by step 2 (no binary is shipped).
 # Read-only Win32 calls usable by a non-admin user (no process handle is opened):
@@ -480,7 +480,7 @@ try {
         Warn ('native helper not compiled (' + $_.Exception.Message + ') - Programs tab / service PIDs show less detail')
     }
     foreach ($f in @('CentralMonitor.psd1', 'RoleCapabilities\CentralMonitor.psrc')) { Remove-Item -LiteralPath (Join-Path $ModDir $f) -Force -ErrorAction SilentlyContinue }
-    $funcs = @('Get-CMVersion', 'Get-CMMetrics', 'Get-CMServices', 'Get-CMEvents', 'Get-CMLogTail', 'Get-CMInventory', 'Get-CMProcesses', 'Get-CMTasks')
+    $funcs = @('Get-CMVersion', 'Get-CMMetrics', 'Get-CMServices', 'Get-CMEvents', 'Get-CMLogTail', 'Get-CMInventory', 'Get-CMProcesses', 'Get-CMTasks', 'Get-CMDir')
     New-ModuleManifest -Path (Join-Path $ModDir 'CentralMonitor.psd1') -RootModule 'CentralMonitor.psm1' -ModuleVersion $Version `
         -Author 'Central Monitor' -Description 'Central Monitor read-only functions for the JEA endpoint' `
         -FunctionsToExport $funcs -CmdletsToExport @() -VariablesToExport @() -AliasesToExport @() `

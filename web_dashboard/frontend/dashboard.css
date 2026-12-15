@@ -386,6 +386,13 @@ td{padding:12px 10px;border-bottom:1px solid var(--line)}tr:last-child td{border
 .ne-res{list-style:none;margin:8px 0 0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:13px;display:grid;gap:4px}
 .ne-res .ok{color:var(--good)}.ne-res .bad{color:#e5484d}
 .st-row-end{display:flex;gap:10px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
+/* แท็บ Log: ช่อง path + ปุ่มเลือกไฟล์บนเครื่อง */
+.lg-pick{display:flex;gap:6px}.lg-pick input{flex:1;min-width:0}.lg-pick .st-btn{white-space:nowrap}
+#formCard[data-type="agent"] .lg-pick .st-btn{display:none}
+.lb-box{padding:18px 20px}.lb-top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}.lb-top h2{margin:0;font-size:18px}
+.lb-bar{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:13px;word-break:break-all}
+.an-fi .lb-tag{color:#c27c00;font-size:11.5px;margin-left:6px}.an-fi.dim span{color:var(--mut)}
+.lb-box .st-msg{margin:0 0 8px}
 @media (max-width:720px){.st-logrow{grid-template-columns:1fr}.st-logrow .st-f label{display:block}.st-loghead{display:none}}
 
 /* =========================================================

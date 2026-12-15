@@ -12,6 +12,7 @@
 #     RAM from .NET ComputerInfo (GlobalMemoryStatusEx), OS / hardware from the registry,
 #     processes / service process ids from CentralMonitor.Native.<version>.dll (compiled by setup; read-only
 #     NtQuerySystemInformation / EnumServicesStatusEx), scheduled tasks from COM Schedule.Service (read-only)
+#   - Get-CMDir lists names / size / time of ONE folder (Settings > Log: choose a file); never opens a file
 #   - fast functions (metrics / services) do not use WMI/CIM
 #     (.NET PerformanceCounter created once per session + Service Control Manager)
 #   - log files are opened with FileShare ReadWrite + Delete (the owner can
@@ -28,7 +29,7 @@
 # =====================================================================
 Set-StrictMode -Version 2.0
 
-$script:CMVersion   = '1.1.6'
+$script:CMVersion   = '1.1.7'
 $script:DataDir     = Join-Path $env:ProgramData 'CentralMonitor'
 $script:AllowFile   = Join-Path $script:DataDir 'allowed-paths.txt'
 $script:MaxText     = 2048          # max characters per event message
@@ -736,6 +737,74 @@ function Get-CMProcessesCore {
     return (ConvertTo-CMJson $res)
 }
 
+function Test-CMAllowedFile([string]$FullPath) {
+    # true = central may already read this file (allowed-paths.txt), same rules as Resolve-CMAllowedPath
+    foreach ($rule in (Get-CMAllowList)) {
+        if ($rule.EndsWith('\')) {
+            if ($FullPath.StartsWith($rule, [System.StringComparison]::OrdinalIgnoreCase) -and
+                -not $FullPath.Substring($rule.Length).Contains('\')) { return $true }
+        } elseif ($FullPath -like $rule) {
+            return $true
+        }
+    }
+    return $false
+}
+
+function Get-CMDirCore {
+    # Folder browser for Settings > Log (choose a log file): names / size / time of ONE local folder.
+    # Nothing is opened or read. No -Path = fixed drives. allowed = central may already read the file (allowed-paths.txt).
+    [CmdletBinding()]
+    param(
+        [ValidateLength(0, 400)]
+        [string]$Path = ''
+    )
+    Initialize-CMSession
+    $res = [ordered]@{ v = $script:CMVersion; host = $env:COMPUTERNAME; path = ''; parent = $null; denied = $false
+                       dirs = @(); files = @(); allow = @(Get-CMAllowList) }
+    if ([string]::IsNullOrWhiteSpace($Path)) {
+        $drives = New-Object System.Collections.ArrayList
+        foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+            try { if ($d.DriveType -eq [System.IO.DriveType]::Fixed -and $d.IsReady) { [void]$drives.Add([ordered]@{ name = $d.Name; path = $d.Name }) } } catch { }
+        }
+        $res.dirs = $drives.ToArray()
+        return (ConvertTo-CMJson $res)
+    }
+    if ($Path.Contains('..') -or $Path -notmatch '^[A-Za-z]:\\[^:*?"<>|]*$') { throw 'Path is not allowed (use a local folder such as D:\App\logs).' }
+    $full = [System.IO.Path]::GetFullPath($Path)
+    if ($full.Length -gt 3) { $full = $full.TrimEnd('\') }
+    if (-not [System.IO.Directory]::Exists($full)) { throw ('Folder not found: ' + $full) }
+    if (-not (Test-CMNoReparse $full)) { throw 'Folder is a link / junction.' }
+    $res.path = $full
+    if ($full.Length -gt 3) { $res.parent = [System.IO.Path]::GetDirectoryName($full) } else { $res.parent = '' }
+    $skip = [System.IO.FileAttributes]::Hidden -bor [System.IO.FileAttributes]::System -bor [System.IO.FileAttributes]::ReparsePoint
+    $di = New-Object System.IO.DirectoryInfo $full
+    $dirs = New-Object System.Collections.ArrayList
+    $files = New-Object System.Collections.ArrayList
+    try {
+        foreach ($d in $di.EnumerateDirectories()) {
+            if ($dirs.Count -ge 500) { break }
+            if (($d.Attributes -band $skip) -ne 0) { continue }
+            [void]$dirs.Add([ordered]@{ name = $d.Name; path = $d.FullName })
+        }
+    } catch { $res.denied = $true }
+    try {
+        foreach ($f in $di.EnumerateFiles()) {
+            if ($files.Count -ge 500) { break }
+            if (($f.Attributes -band $skip) -ne 0) { continue }
+            [void]$files.Add([ordered]@{
+                name    = $f.Name
+                path    = $f.FullName
+                size    = [long]$f.Length
+                mtime   = $f.LastWriteTimeUtc.ToString('yyyy-MM-ddTHH:mm:ssZ')
+                allowed = (Test-CMAllowedFile $f.FullName)
+            })
+        }
+    } catch { $res.denied = $true }
+    $res.dirs = $dirs.ToArray()
+    $res.files = $files.ToArray()
+    return (ConvertTo-CMJson $res)
+}
+
 function Get-CMTasksCore {
     # Task Scheduler: every task this account may read (COM Schedule.Service, read-only; no WMI, nothing is changed).
     # Tasks whose security does not allow cm-monitor to read them are not listed (count in "denied").
@@ -1150,4 +1219,13 @@ function Get-CMTasks {
     return (Invoke-CMTracked 'Get-CMTasks' 'Get-CMTasksCore' $PSBoundParameters)
 }
 
-Export-ModuleMember -Function Get-CMVersion, Get-CMMetrics, Get-CMServices, Get-CMEvents, Get-CMLogTail, Get-CMInventory, Get-CMProcesses, Get-CMTasks
+function Get-CMDir {
+    [CmdletBinding()]
+    param(
+        [ValidateLength(0, 400)]
+        [string]$Path = ''
+    )
+    return (Invoke-CMTracked 'Get-CMDir' 'Get-CMDirCore' $PSBoundParameters)
+}
+
+Export-ModuleMember -Function Get-CMVersion, Get-CMMetrics, Get-CMServices, Get-CMEvents, Get-CMLogTail, Get-CMInventory, Get-CMProcesses, Get-CMTasks, Get-CMDir

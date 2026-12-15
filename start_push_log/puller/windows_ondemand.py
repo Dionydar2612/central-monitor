@@ -12,6 +12,7 @@ windows_ondemand.py - ปุ่มบนหน้าเว็บสำหรั�
     GET  /win-tasks?target=&ms=1 (winrm)   Task Scheduler (ms=1 รวม task ของ Microsoft)                  (module 1.1.4+)
     GET  /win-programs?target=   (winrm)   process ทั้งหมด + path ของ exe / คำอธิบาย / service ที่อยู่ในนั้น   (module 1.1.4+)
     (ทั้งสามอย่างดึงสดเมื่อเปิดแท็บ ไม่เก็บลงดิสก์)
+    GET  /browse?target=&path=   (winrm)   รายการโฟลเดอร์ / ไฟล์ของ 1 โฟลเดอร์ (Settings > Log > เลือกไฟล์)       (module 1.1.7+)
 
 ทุกงานใช้ session เดิมของเครื่อง (windows_pull.Worker.call) ไม่เปิด PowerShell ใหม่บนเครื่องปลายทาง
 ยกเว้น /winrm-test ที่เปิด-ปิด 1 ครั้ง (ยังไม่ได้บันทึกเครื่อง)
@@ -175,11 +176,31 @@ def _ver(v):
         return ()
 
 
-def _need(w, what):
+def _need(w, what, need=None):
+    need = need or NEED_MODULE
     have = (w.metrics.module or "").strip()
-    if have and _ver(have) < _ver(NEED_MODULE):
-        raise NeedUpdate(f"{what} ต้องใช้ module {NEED_MODULE} ขึ้นไป (เครื่องนี้ {have}) - "
+    if have and _ver(have) < _ver(need):
+        raise NeedUpdate(f"{what} ต้องใช้ module {need} ขึ้นไป (เครื่องนี้ {have}) - "
                          f"อัปเดตได้จาก Settings → แก้ไขเครื่องนี้ → อัปเดตบนเครื่อง (ใช้บัญชี admin ครั้งเดียว)")
+
+
+def browse(target, path=""):
+    """Settings > Log > เลือกไฟล์: โฟลเดอร์ / ไฟล์ของ 1 โฟลเดอร์บนเครื่อง Windows (ไม่เปิดไฟล์) · ว่าง = รายการไดรฟ์
+    allowed = central อ่านไฟล์นี้ได้แล้ว (อยู่ใน LogPaths / allowed-paths.txt) · ไม่ใช่ = ต้องเพิ่ม LogPaths แล้วรัน setup ซ้ำ"""
+    w = _worker(target)
+    _need(w, "การเลือกไฟล์บนเครื่อง", "1.1.7")
+    path = str(path or "").strip()
+    d = w.call("Get-CMDir", {"Path": path} if path else {})
+    files = [{"name": f.get("name"), "path": f.get("path"), "size": f.get("size"), "modified": _ts(f.get("mtime")),
+              "allowed": bool(f.get("allowed")), "log": bool(re_log(f.get("name")))} for f in d.get("files") or []]
+    return {"os": "windows", "sep": "\\", "path": d.get("path") or "", "parent": d.get("parent"),
+            "dirs": [{"name": x.get("name"), "path": x.get("path")} for x in d.get("dirs") or []],
+            "files": files, "denied": bool(d.get("denied")), "allow": d.get("allow") or []}
+
+
+def re_log(name):
+    n = str(name or "").lower()
+    return n.endswith((".log", ".txt")) or ".log." in n or "log" in n
 
 
 def win_services(target):

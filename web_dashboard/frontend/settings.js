@@ -236,6 +236,86 @@ async function removeTarget(t) {
 
 /* ---------- ฟอร์ม ---------- */
 
+/* ช่อง path + ปุ่ม "เลือกไฟล์..." (เปิดดูโฟลเดอร์บนเครื่องปลายทาง · cm-agent ซ่อนปุ่ม) */
+function pathField(val) {
+    const i = el("input", { "data-k": "path", value: val || "", autocomplete: "off",
+        placeholder: formType() !== "ssh" ? "D:\\App\\logs\\*.log" : "/var/log/myapp/app.log  หรือ  journal:nginx.service" });
+    const b = el("button", { class: "st-btn sm", type: "button", onclick: e => openLogBrowse(e.target.closest(".st-logrow")) }, "เลือกไฟล์...");
+    return el("div", { class: "st-f p" }, el("label", {}, "path"), el("div", { class: "lg-pick" }, i, b), el("div", { class: "st-err" }));
+}
+
+/* ---------- เลือกไฟล์ log บนเครื่อง (Linux: SSH · Windows: WinRM module 1.1.7+) ---------- */
+const LB = { row: null, data: null };
+function lbDir(path) {
+    /* path ในช่อง -> โฟลเดอร์ที่จะเปิด (ตัดชื่อไฟล์ / wildcard ออก) · journal / ว่าง = ค่าเริ่มต้นของเครื่อง */
+    const p = String(path || "").trim();
+    if (!p || p.startsWith("journal")) return "";
+    const win = /^[A-Za-z]:\\/.test(p), sep = win ? "\\" : "/";
+    const i = p.lastIndexOf(sep);
+    if (i < 0) return "";
+    const dir = p.slice(0, i) || "/";
+    return win && dir.length === 2 ? dir + "\\" : dir;
+}
+function openLogBrowse(row) {
+    if (!S.editing) { say("logsErr", "กด Save เครื่องนี้ก่อน แล้วค่อยเลือกไฟล์บนเครื่อง"); return; }
+    LB.row = row;
+    $("lbBrowse").hidden = false;
+    lbLoad(lbDir(row.querySelector('[data-k="path"]').value));
+}
+async function lbLoad(path) {
+    const list = $("lbFiles"), msg = $("lbMsg");
+    msg.hidden = true; $("lbAll").hidden = true;
+    list.textContent = ""; list.append(el("div", { class: "st-mut", style: "padding:8px" }, "กำลังโหลด..."));
+    try {
+        const d = await api("GET", `/api/targets/${encodeURIComponent(S.editing)}/browse?path=${encodeURIComponent(path || "")}`);
+        LB.data = d;
+        $("lbPath").textContent = d.path || (d.os === "windows" ? "เลือกไดรฟ์" : "/");
+        list.textContent = "";
+        const win = d.os === "windows";
+        if (d.path && d.parent !== null && d.parent !== undefined) {
+            list.append(el("button", { type: "button", class: "an-fi dir", onclick: () => lbLoad(d.parent) }, el("span", {}, "⤴ ..")));
+        }
+        d.dirs.forEach(x => list.append(el("button", { type: "button", class: "an-fi dir" + (x.readable === false ? " dim" : ""), onclick: () => lbLoad(x.path) },
+            el("span", {}, "📁 " + x.name))));
+        d.files.forEach(x => {
+            const tag = win && !x.allowed ? "ต้องเพิ่มใน LogPaths" : !win && x.readable === false ? "user ของ central อ่านไม่ได้" : "";
+            list.append(el("button", { type: "button", class: "an-fi file" + (x.log ? " log" : "") + (tag ? " dim" : ""), onclick: () => lbPick(x.path, tag) },
+                el("span", {}, "📄 " + x.name, tag ? el("span", { class: "lb-tag" }, tag) : ""),
+                el("small", {}, `${fmtBytes(x.size)}${x.modified ? " · " + new Date(x.modified).toLocaleString() : ""}`)));
+        });
+        if (!d.dirs.length && !d.files.length) list.append(el("div", { class: "st-mut", style: "padding:8px" }, d.denied ? "ไม่มีสิทธิ์อ่านโฟลเดอร์นี้" : "โฟลเดอร์ว่าง"));
+        /* ใช้ทุกไฟล์ *.log ในโฟลเดอร์นี้ (wildcard เฉพาะชื่อไฟล์) */
+        if (d.path && d.files.some(f => /\.log$/i.test(f.name))) {
+            const sep = win ? "\\" : "/", pat = d.path.replace(/[\\/]$/, "") + sep + "*.log";
+            const b = $("lbAll");
+            b.textContent = "ใช้ *.log ทั้งโฟลเดอร์"; b.hidden = false;
+            b.onclick = () => lbPick(pat, win && !d.files.some(f => /\.log$/i.test(f.name) && f.allowed) ? "ต้องเพิ่มใน LogPaths" : "");
+        }
+    } catch (e) {
+        if (e.message === "auth") return;
+        list.textContent = "";
+        msg.textContent = (e.data && e.data.error) || e.message; msg.hidden = false;
+    }
+}
+function lbPick(path, problem) {
+    const row = LB.row;
+    if (!row) return;
+    row.querySelector('[data-k="path"]').value = path;
+    const t = row.querySelector('[data-k="type"]');
+    if (t && (!t.value || t.value === "application")) {
+        const base = path.split(/[\\/]/).pop().replace(/\*?\.log.*$/i, "").replace(/[^A-Za-z0-9._-]/g, "-").replace(/^-+|-+$/g, "");
+        if (base) t.value = base.slice(0, 40);
+    }
+    const box = row.querySelector(".st-logst");
+    box.textContent = "";
+    box.append(el("span", { class: "wr" }, problem
+        ? (problem === "ต้องเพิ่มใน LogPaths"
+            ? "! โฟลเดอร์นี้ยังไม่อยู่ใน LogPaths ของเครื่อง - กด Save แล้วอัปเดตบนเครื่อง (แท็บการเชื่อมต่อ) หรือรัน setup-cm-monitor.bat ใหม่"
+            : "! user ที่ central ใช้ SSH ยังอ่านไฟล์นี้ไม่ได้ (ตรวจสิทธิ์ไฟล์ / กลุ่ม adm)")
+        : "ยังไม่ได้บันทึก — กด Save แล้วกดตรวจ"));
+    $("lbBrowse").hidden = true;
+}
+
 function logRow(item) {
     item = item || { name: "application", path: "", type: "application" };
     const mk = (cls, label, key, val, ph, list) => {
@@ -245,7 +325,7 @@ function logRow(item) {
     };
     const row = el("div", { class: "st-logrow" },
         mk("n", "ชนิด log (parser)", "name", item.name, "application", "logNames"),
-        mk("p", "path", "path", item.path, formType() !== "ssh" ? "D:\\App\\logs\\*.log" : "/var/log/myapp/app.log  หรือ  journal:nginx.service"),
+        pathField(item.path),
         mk("t", "ชื่อเรียก", "type", item.type || "", "ชื่อที่แสดงในหน้า Logs", "logLabels"),
         /* User Analytics: Nginx access log -> สถิติการค้นหา (ไม่ส่งเข้าหน้า Logs) · เฉพาะเครื่อง Linux */
         el("label", { class: "st-check st-an", title: "ใช้ไฟล์นี้ (Nginx access log) ทำสถิติการค้นหาในหน้า User Analytics · ไฟล์นี้จะไม่แสดงในหน้า Logs" },
@@ -1228,6 +1308,9 @@ document.addEventListener("DOMContentLoaded", () => {
     $("w_scan").onclick = scanCert;
     $("w_test").onclick = testWinrm;
     $("p_test").onclick = testNodeExporter;
+    $("lbClose").onclick = () => { $("lbBrowse").hidden = true; };
+    $("lbBrowse").onclick = e => { if (e.target === $("lbBrowse")) $("lbBrowse").hidden = true; };
+    document.addEventListener("keydown", e => { if (e.key === "Escape" && !$("lbBrowse").hidden) { e.stopPropagation(); $("lbBrowse").hidden = true; } }, true);
     $("w_download").onclick = downloadSetup;
     $("wi_go").onclick = installWin;
     $("w_acct").onchange = acctToggle;

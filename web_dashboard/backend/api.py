@@ -64,6 +64,7 @@ logic จริงแยกอยู่ในโมดูลของตัว�
     POST /api/targets/host-key    สแกน SSH host key ของ host:port (ยังไม่เก็บ)
     POST /api/targets/winrm-cert  อ่าน thumbprint ใบรับรอง WinRM ของเครื่อง Windows (ยังไม่เก็บ)
     POST /api/targets/winrm-test  ทดสอบเชื่อมต่อ Windows (WinRM -> JEA) ด้วยค่าที่กรอกในฟอร์ม
+    GET  /api/targets/<name>/browse?path=  เลือกไฟล์ log บนเครื่อง (โฟลเดอร์ / ไฟล์ของ 1 โฟลเดอร์ · ไม่เปิดไฟล์)
     POST /api/targets/node-exporter-test  ทดสอบ node_exporter (ต่อได้ไหม · เป็น node_exporter จริงไหม · CPU / Memory / Disk · Prometheus)
     GET  /api/targets/windows-setup.zip?central=<IP>[&name=]  ชุดติดตั้งบนเครื่อง Windows (.bat) พร้อมค่าตั้ง (+ รหัสของเครื่อง)
     POST /api/targets/<name>/winrm-install  ติดตั้งให้เครื่อง Windows จากหน้าเว็บ (บัญชี admin ใช้ครั้งเดียว ไม่เก็บ)
@@ -198,7 +199,7 @@ def require_authentication():
 
 
 _PAUSE_PATH = re.compile(r"^/api/(targets|checks)/[^/]+/pause$|^/api/(sensors|logs)/(un)?ack$|^/api/logs/(un)?ack-fp$"
-                         r"|^/api/targets/[^/]+/sensor-(toggle|settings)$|^/api/targets/[^/]+/log-status$")
+                         r"|^/api/targets/[^/]+/sensor-(toggle|settings)$|^/api/targets/[^/]+/(log-status|browse)$")
 _SERVICES_PATH = re.compile(r"^/api/targets/[^/]+/services$")
 # Task Scheduler: อาร์กิวเมนต์ของคำสั่งอาจมีข้อมูลลับ -> operator ขึ้นไป
 _WIN_TASKS_PATH = re.compile(r"^/api/host/[^/]+/win-tasks$")
@@ -2283,6 +2284,19 @@ def targets_log_status(name):
         else:
             result["check_error"] = data.get("error") or f"HTTP {status}"
     return jsonify(result)
+
+
+@app.get("/api/targets/<name>/browse")
+def targets_browse(name):
+    """Settings > Log > เลือกไฟล์: โฟลเดอร์ / ไฟล์บนเครื่อง (Linux ผ่าน SSH · Windows ผ่าน WinRM module 1.1.7+) ไม่เปิดไฟล์
+    ?path= ว่าง = /var/log (Linux) / รายการไดรฟ์ (Windows)"""
+    try:
+        status, data = puller_get("/browse", {"target": name, "path": request.args.get("path", "")}, timeout=40)
+    except Exception as e:
+        return jsonify({"error": f"ติดต่อ puller ไม่ได้: {e}"}), 502
+    if status == 404:
+        return jsonify({"error": "ยังไม่ได้บันทึกเครื่องนี้ - กด Save ก่อน"}), 404
+    return jsonify(data), status
 
 
 # ============================================================

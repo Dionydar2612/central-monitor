@@ -1650,7 +1650,7 @@ class WindowsDiagLog(unittest.TestCase):
     def test_module_wraps_every_exported_function(self):
         mod = self._read("CentralMonitor.psm1")
         exported = re.search(r"Export-ModuleMember -Function (.+)", mod).group(1).strip().split(", ")
-        self.assertEqual(len(exported), 8)
+        self.assertEqual(len(exported), 9)
         for fn in exported:
             self.assertIn(f"function {fn}Core {{", mod)
             self.assertIn(f"return (Invoke-CMTracked '{fn}' '{fn}Core' $PSBoundParameters)", mod)
@@ -1838,3 +1838,60 @@ class WindowsCpuTimes(unittest.TestCase):
         src = open(os.path.join(ROOT, "agent", "windows", "CentralMonitor.psm1"), encoding="ascii").read()
         self.assertIn("[CentralMonitorNative.Win]::CpuTimes()", src)
         self.assertIn("cpu_times", src)
+
+
+class LogBrowse(unittest.TestCase):
+    """Settings > Log > เลือกไฟล์: เปิดดูโฟลเดอร์บนเครื่อง (Linux: SSH find · Windows: Get-CMDir module 1.1.7+)"""
+
+    def test_linux_listing(self):
+        import subprocess
+        import ondemand
+        d = tempfile.mkdtemp(prefix="cm-browse-")
+        os.makedirs(os.path.join(d, "nginx"))
+        for n in ("app.log", "b.txt", ".hidden.log"):
+            open(os.path.join(d, n), "w").write("x" * 10)
+        out = subprocess.run(["bash", "-c", ondemand.browse_command(d)], capture_output=True, text=True).stdout
+        r = ondemand.parse_browse(d, out)
+        self.assertEqual(r["path"], os.path.realpath(d))
+        self.assertEqual([x["name"] for x in r["dirs"]], ["nginx"])
+        self.assertEqual([x["name"] for x in r["files"]], ["app.log", "b.txt"])        # ไม่แสดงไฟล์ซ่อน
+        self.assertEqual((r["files"][0]["size"], r["files"][0]["readable"], r["files"][0]["log"]), (10, True, True))
+        self.assertEqual(r["parent"], os.path.dirname(os.path.realpath(d)))
+        with self.assertRaises(ValueError):
+            ondemand.parse_browse("/nope", "__NODIR__\n")
+        for bad in ("relative/path", "/a\nb", "/a/../etc"):
+            with self.assertRaises(ValueError):
+                ondemand.browse_dir({"name": "x"}, bad)
+        self.assertIn("'/var/log/it'\"'\"'s'", ondemand.browse_command("/var/log/it's"))      # quote กันแทรกคำสั่ง
+
+    def test_windows_listing(self):
+        import windows_ondemand
+        calls = []
+
+        class M:
+            module = "1.1.7"
+
+        class W:
+            metrics = M()
+            def call(self, cmd, params=None):
+                calls.append((cmd, params))
+                return {"path": "D:\\App\\logs", "parent": "D:\\App", "dirs": [{"name": "old", "path": "D:\\App\\logs\\old"}],
+                        "files": [{"name": "a.log", "path": "D:\\App\\logs\\a.log", "size": 5, "mtime": "2026-12-15T01:00:00Z", "allowed": False}]}
+
+        orig = windows_ondemand._worker
+        windows_ondemand._worker = lambda t: W()
+        try:
+            r = windows_ondemand.browse({"name": "seal"}, "D:\\App\\logs")
+            self.assertEqual(calls[-1], ("Get-CMDir", {"Path": "D:\\App\\logs"}))
+            self.assertEqual((r["os"], r["sep"], r["files"][0]["allowed"], r["files"][0]["log"]), ("windows", "\\", False, True))
+            windows_ondemand.browse({"name": "seal"}, "")
+            self.assertEqual(calls[-1], ("Get-CMDir", {}))                               # ว่าง = รายการไดรฟ์
+            W.metrics.module = "1.1.6"
+            with self.assertRaises(windows_ondemand.NeedUpdate):
+                windows_ondemand.browse({"name": "seal"}, "")
+        finally:
+            windows_ondemand._worker = orig
+            M.module = "1.1.7"
+        mod = open(os.path.join(ROOT, "agent", "windows", "CentralMonitor.psm1"), encoding="ascii").read()
+        self.assertIn("function Get-CMDirCore", mod)
+        self.assertNotIn("ReadAllText", mod.split("function Get-CMDirCore", 1)[1].split("function Get-CMTasksCore", 1)[0])   # ไม่เปิดไฟล์
